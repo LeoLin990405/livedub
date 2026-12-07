@@ -6,6 +6,8 @@
  * （云端档是 whisper-local），并重放已缓冲的 PCM，不把错误抛出会话。
  */
 const DEFAULT_CONNECT_TIMEOUT_MS = 1500;
+const DEFAULT_MAX_BUFFER_MS = 30_000;
+const PCM_BYTES_PER_MS = 16000 * 2 / 1000;
 
 function textFromMessage(data) {
   if (typeof data === 'string') return data;
@@ -36,10 +38,13 @@ export function createStreamCloudAsr({
     200,
     Number(config?.asr?.streamCloud?.connectTimeoutMs) || DEFAULT_CONNECT_TIMEOUT_MS,
   );
+  const rawMaxBufferMs = Number(config?.asr?.streamCloud?.maxBufferMs);
+  const maxBufferMs = Number.isFinite(rawMaxBufferMs) && rawMaxBufferMs > 0 ? rawMaxBufferMs : DEFAULT_MAX_BUFFER_MS;
+  const maxBufferBytes = Math.max(2, Math.floor(maxBufferMs * PCM_BYTES_PER_MS));
   const WS = WebSocketImpl ?? globalThis.WebSocket;
   /** @type {{pcm: Buffer, tMs: number}[]} */
   const buffered = [];
-  let replayed = 0;
+  let bufferedBytes = 0;
   let ws = null;
   let connected = false;
   let failed = false;
@@ -48,6 +53,21 @@ export function createStreamCloudAsr({
   /** @type {Promise<object>|null} */
   let fallbackPromise = null;
   let replayChain = Promise.resolve();
+
+  function enqueueBuffer(pcm, tMs) {
+    let chunk = pcm;
+    if (chunk.length > maxBufferBytes) {
+      const keep = maxBufferBytes - (maxBufferBytes % 2);
+      chunk = keep > 0 ? chunk.subarray(chunk.length - keep) : Buffer.alloc(0);
+    }
+    if (chunk.length === 0) return;
+    buffered.push({ pcm: chunk, tMs });
+    bufferedBytes += chunk.length;
+    while (bufferedBytes > maxBufferBytes && buffered.length > 0) {
+      const dropped = buffered.shift();
+      bufferedBytes -= dropped.pcm.length;
+    }
+  }
 
   function report(message) {
     log(`[stream-cloud] ${message}`);
@@ -66,8 +86,8 @@ export function createStreamCloudAsr({
         }
         if (!fallbackPromise) fallbackPromise = Promise.resolve().then(() => fallbackFactory({ onEvent }));
         fallback = await fallbackPromise;
-        const pending = buffered.slice(replayed);
-        replayed = buffered.length;
+        const pending = buffered.splice(0, buffered.length);
+        bufferedBytes = 0;
         for (const item of pending) await fallback.push(item.pcm, item.tMs);
       })
       .catch((err) => {
@@ -169,7 +189,7 @@ export function createStreamCloudAsr({
 
     async push(pcm, tMs) {
       if (closed || !Buffer.isBuffer(pcm) || pcm.length === 0) return;
-      buffered.push({ pcm, tMs: Number(tMs) || 0 });
+      enqueueBuffer(pcm, Number(tMs) || 0);
       try {
         await connecting;
       } catch {
@@ -214,6 +234,8 @@ export function createStreamCloudAsr({
     async close() {
       if (closed) return;
       closed = true;
+      buffered.length = 0;
+      bufferedBytes = 0;
       try {
         ws?.close?.();
       } catch {

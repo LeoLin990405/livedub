@@ -592,7 +592,15 @@ function isBlockedV4(ip) {
 }
 
 function ipv6Bytes(address) {
-  const text = String(address).toLowerCase();
+  let text = String(address).toLowerCase();
+  const dottedTail = /^(.*):(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (dottedTail) {
+    const parts = dottedTail[2].split('.').map((part) => Number(part));
+    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+    const hi = ((parts[0] << 8) | parts[1]).toString(16);
+    const lo = ((parts[2] << 8) | parts[3]).toString(16);
+    text = `${dottedTail[1]}:${hi}:${lo}`;
+  }
   if (text.includes('.')) return null;
   const halves = text.split('::');
   if (halves.length > 2) return null;
@@ -622,7 +630,14 @@ function isBlockedIp(address) {
   if (lower === '::') return true;
   const bytes = ipv6Bytes(lower);
   if (!bytes) return false;
-  return bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80;
+  if (bytes.every((byte) => byte === 0)) return true; // :: unspecified
+  if ((bytes[0] & 0xfe) === 0xfc) return true; // fc00::/7 IPv6 ULA
+  if (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80) return true; // fe80::/10 link-local
+  // ::ffff:0:0/96 IPv4-mapped IPv6 (hex 或 dotted 形式)
+  if (bytes.slice(0, 10).every((byte) => byte === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return isBlockedV4(`${bytes[12]}.${bytes[13]}.${bytes[14]}.${bytes[15]}`);
+  }
+  return false;
 }
 
 async function vetUrl(raw, lookup) {

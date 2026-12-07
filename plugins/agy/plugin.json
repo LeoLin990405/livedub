@@ -1,0 +1,17 @@
+{
+  "name": "livedub",
+  "displayName": "LiveDub 学习助手",
+  "version": "0.7.0",
+  "description": "双语课程研习工作区：导入课程字幕/网页、时间轴双语精读、代码跟练、间隔重复闪卡复习、术语表与实时同传伴学。",
+  "logo": "./assets/logo.svg",
+  "mcpServers": "./mcp_config.json",
+  "skills": ["./skills"],
+  "keywords": ["livedub", "learning", "bilingual", "subtitles", "notes", "flashcards", "code-along"],
+  "category": "Productivity",
+  "suggestedPrompts": [
+    "打开 LiveDub 学习面板，或导入这门课的字幕并生成章节笔记：https://...",
+    "把当前课程片段的核心算法做成 3 步可运行代码练习（含 TODO 脚手架与自测）",
+    "开始今天的闪卡间隔复习并出 3 道回忆检测题",
+    "查看当前直播同传状态和最近字幕，帮我锁定刚出现的专业术语"
+  ]
+}

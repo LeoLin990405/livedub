@@ -229,8 +229,12 @@ function waitForEvent(events, predicate, timeoutMs = 5000, label = 'event') {
 function waitFor(predicate, timeoutMs = 5000, label = 'condition') {
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const check = () => {
-      if (predicate()) return resolve();
+    const check = async () => {
+      try {
+        if (await predicate()) return resolve();
+      } catch (err) {
+        return reject(err);
+      }
       if (Date.now() - started > timeoutMs) return reject(new Error(`等待 ${label} 超时`));
       setTimeout(check, 10);
     };
@@ -1651,10 +1655,11 @@ test('Notes 纯函数：视频身份 / Markdown 渲染 / 导出 / 大纲 / 时�
   assert.equal(buildQuoteMarkdown({ src: 'en', dst: '中' }), '> 原文：en\n> 译文：中');
 
   // 导出 Markdown（YAML front matter + 时间戳 anchor + 截图/标签）
+  const localTestDate = new Date(2026, 0, 2, 12, 0, 0);
   const exported = buildNotesMarkdown({
     video: { id: 'local-1', title: 'Demo Talk', url: 'https://e/x', durationMs: 60000 },
     notes: [{ id: '1', tMs: 20000, body: '正文', tags: ['a'], imageUrl: '/api/notes/assets/x.png', quotes: [{ src: 'en', dst: '中' }] }],
-    date: new Date('2026-01-02T00:00:00Z'),
+    date: localTestDate,
   });
   assert.match(exported, /^---\n/);
   assert.match(exported, /title: "Demo Talk"/);
@@ -1663,7 +1668,7 @@ test('Notes 纯函数：视频身份 / Markdown 渲染 / 导出 / 大纲 / 时�
   assert.match(exported, /\[00:00:20\]\(\?t=20000\)/);
   assert.match(exported, /!\[截图\]\(\/api\/notes\/assets\/x\.png\)/);
   assert.match(exported, /标签：a/);
-  assert.equal(buildNoteExportFilename('Demo Talk / v1', new Date('2026-01-02T00:00:00Z')), 'Demo-Talk-v1-notes-2026-01-02.md');
+  assert.equal(buildNoteExportFilename('Demo Talk / v1', localTestDate), 'Demo-Talk-v1-notes-2026-01-02.md');
 
   // 大纲
   const outline = buildOutlineMarkdown({
@@ -1672,7 +1677,7 @@ test('Notes 纯函数：视频身份 / Markdown 渲染 / 导出 / 大纲 / 时�
       { t0Ms: 61000, t1Ms: 62000, text: 'Second', translation: '第二' },
       { t0Ms: 0, t1Ms: 1000, text: 'First', translation: '第一' },
     ],
-    date: new Date('2026-01-02T00:00:00Z'),
+    date: localTestDate,
   });
   assert.match(outline, /# Demo · 课程大纲/);
   assert.match(outline, /## 1\. \[00:00:00\]\(\?t=0\)/);

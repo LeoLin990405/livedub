@@ -1,0 +1,1444 @@
+import { TABS, getDueFlashcards, getSelectedCues } from './state.mjs';
+import { STUDY_PRESETS, formatTimeMs } from './prompts.mjs';
+
+const TAB_LABELS = {
+  cues: '字幕',
+  notes: '笔记',
+  cards: '闪卡',
+  glossary: '术语',
+  live: '直播',
+};
+
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, val] of Object.entries(attrs || {})) {
+    if (val === undefined || val === null || val === false) continue;
+    if (key === 'className') {
+      el.className = val;
+    } else if (key === 'dataset' && typeof val === 'object') {
+      for (const [dk, dv] of Object.entries(val)) {
+        if (dv !== undefined && dv !== null) el.dataset[dk] = String(dv);
+      }
+    } else if (key.startsWith('on') && typeof val === 'function') {
+      el.addEventListener(key.slice(2).toLowerCase(), val);
+    } else if (key === 'checked' || key === 'disabled' || key === 'selected' || key === 'hidden') {
+      el[key] = Boolean(val);
+    } else if (key === 'value') {
+      el.value = String(val);
+    } else {
+      el.setAttribute(key, val === true ? '' : String(val));
+    }
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === undefined || child === null || child === false) continue;
+    if (typeof child === 'string' || typeof child === 'number') {
+      el.appendChild(document.createTextNode(String(child)));
+    } else {
+      el.appendChild(child);
+    }
+  }
+  return el;
+}
+
+function parseMMSS(str) {
+  const trimmed = String(str || '').trim();
+  if (!trimmed) return 0;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const parts = trimmed.split(':').map((n) => Number(n));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+  if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 1000;
+  if (parts.length === 3) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+  return 0;
+}
+
+export function mountAppView(rootEl, controller) {
+  const drafts = {
+    cueQuery: '',
+    noteTitle: '',
+    noteTime: '00:00',
+    noteKind: 'note',
+    noteTags: '',
+    noteBody: '',
+    noteLoadedId: null,
+    cardFront: '',
+    cardBack: '',
+    termSrc: '',
+    termDst: '',
+    termNote: '',
+    termScope: 'course',
+    importSource: '',
+    importTitle: '',
+    importFormat: 'auto',
+    importContent: '',
+  };
+
+  function syncNoteDraft(state) {
+    const editingId = state.editingNoteId;
+    if (editingId === drafts.noteLoadedId) return;
+    drafts.noteLoadedId = editingId;
+    if (!editingId) {
+      drafts.noteTitle = '';
+      drafts.noteTime = formatTimeMs(state.focusMs || 0);
+      drafts.noteKind = 'note';
+      drafts.noteTags = '';
+      drafts.noteBody = '';
+      return;
+    }
+    const found = state.notes.find((n) => n.id === editingId);
+    if (found) {
+      drafts.noteTitle = found.title || '';
+      drafts.noteTime = formatTimeMs(found.tMs || 0);
+      drafts.noteKind = found.kind || 'note';
+      drafts.noteTags = Array.isArray(found.tags) ? found.tags.join(', ') : '';
+      drafts.noteBody = found.body || '';
+    }
+  }
+
+  function renderHeader(state) {
+    const courses = state.courses || [];
+    const liveOnline = Boolean(state.live?.engineOnline);
+    const liveLabel = liveOnline
+      ? `直播在线 (${state.live.activeSessions || 0})`
+      : '引擎离线';
+
+    const courseSelect = h(
+      'select',
+      {
+        className: 'course-select mobile-course-select',
+        'aria-label': '切换当前课程',
+        onchange: (e) => {
+          if (e.target.value) void controller.selectCourse(e.target.value);
+        },
+      },
+      courses.length === 0
+        ? h('option', { value: '' }, '暂无课程')
+        : courses.map((c) =>
+            h(
+              'option',
+              { value: c.id, selected: c.id === state.activeCourseId },
+              `${c.title || c.id} (${c.cueCount ?? 0})`,
+            ),
+          ),
+    );
+
+    return h(
+      'header',
+      { className: 'topbar' },
+      h(
+        'div',
+        { className: 'brand-group' },
+        h('span', { className: 'brand-mark', 'aria-hidden': 'true' }, 'LD'),
+        h('strong', { style: 'font-size:13.5px;white-space:nowrap' }, 'LiveDub'),
+        courseSelect,
+      ),
+      h(
+        'div',
+        { className: 'topbar-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'status-pill',
+            dataset: { tone: liveOnline ? 'ok' : 'idle' },
+            'aria-label': `实时同传状态：${liveLabel}`,
+            onclick: () => controller.setTab('live'),
+          },
+          h('span', { className: 'status-dot', 'aria-hidden': 'true' }),
+          h('span', {}, liveLabel),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary',
+            onclick: () =>
+              controller.setState((prev) => ({
+                ...prev,
+                modals: { ...prev.modals, importOpen: true },
+              })),
+          },
+          '+ 导入课程',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-soft btn-icon',
+            'aria-label': '打开设置',
+            title: '设置',
+            onclick: () =>
+              controller.setState((prev) => ({
+                ...prev,
+                modals: { ...prev.modals, settingsOpen: true },
+              })),
+          },
+          '⚙',
+        ),
+      ),
+    );
+  }
+
+  function renderLibraryRail(state) {
+    const q = (state.courseSearch || '').trim().toLowerCase();
+    const filtered = (state.courses || []).filter((c) => {
+      if (!q) return true;
+      return `${c.title || ''} ${c.id || ''} ${c.sourceType || ''}`.toLowerCase().includes(q);
+    });
+
+    return h(
+      'aside',
+      { className: 'library-rail', 'aria-label': '课程库' },
+      h(
+        'div',
+        { className: 'rail-header' },
+        h('h2', { className: 'rail-title' }, `课程库 (${state.courses.length})`),
+      ),
+      h('input', {
+        type: 'search',
+        className: 'input',
+        id: 'rail-course-search',
+        placeholder: '筛选课程...',
+        'aria-label': '筛选课程',
+        value: state.courseSearch || '',
+        oninput: (e) => {
+          const val = e.target.value;
+          controller.setState((prev) => ({ ...prev, courseSearch: val }));
+        },
+      }),
+      h(
+        'div',
+        { className: 'course-list' },
+        filtered.length === 0
+          ? h('p', { className: 'empty-desc', style: 'font-size:12px' }, '暂无匹配课程，点击右上角“+ 导入课程”。')
+          : filtered.map((c) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'course-card',
+                  'aria-current': c.id === state.activeCourseId ? 'true' : undefined,
+                  onclick: () => void controller.selectCourse(c.id),
+                },
+                h('div', { className: 'course-card-title' }, c.title || c.id),
+                h(
+                  'div',
+                  { className: 'course-card-meta tabular' },
+                  h('span', {}, c.sourceType || 'manual'),
+                  h('span', {}, `${c.cueCount ?? 0} 句`),
+                  h('span', {}, `${c.noteCount ?? 0} 笔记`),
+                  c.dueCardCount ? h('span', { style: 'color:var(--accent)' }, `${c.dueCardCount} 待复习`) : null,
+                ),
+              ),
+            ),
+      ),
+    );
+  }
+
+  function renderTablist(state) {
+    const dueCount = state.flashcards.length
+      ? getDueFlashcards(state).length
+      : (state.flashcardsSummary?.dueCount ?? 0);
+
+    const badgeFor = (tab) => {
+      if (tab === 'cues') return state.activeCourse?.cueCount ?? state.cuesPage.total ?? 0;
+      if (tab === 'notes') return state.notes.length;
+      if (tab === 'cards') return dueCount;
+      if (tab === 'glossary') {
+        const courseTerms = state.activeCourseId ? (state.glossary.byCourse[state.activeCourseId] || []) : [];
+        return (state.glossary.global?.length || 0) + courseTerms.length;
+      }
+      if (tab === 'live') return state.liveEvents.length;
+      return null;
+    };
+
+    const handleTabKeydown = (e) => {
+      const idx = TABS.indexOf(state.tab);
+      if (idx === -1) return;
+      let nextIdx = null;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = TABS.length - 1;
+      if (nextIdx === null) return;
+      e.preventDefault();
+      const nextTab = TABS[nextIdx];
+      controller.setTab(nextTab);
+      requestAnimationFrame(() => {
+        document.getElementById(`tab-${nextTab}`)?.focus();
+      });
+    };
+
+    return h(
+      'div',
+      {
+        className: 'tabbar',
+        role: 'tablist',
+        'aria-label': '学习工作区视图',
+        onkeydown: handleTabKeydown,
+      },
+      TABS.map((tab) => {
+        const selected = state.tab === tab;
+        const badge = badgeFor(tab);
+        return h(
+          'button',
+          {
+            type: 'button',
+            className: 'tab-btn',
+            id: `tab-${tab}`,
+            role: 'tab',
+            'aria-selected': selected ? 'true' : 'false',
+            'aria-controls': `panel-${tab}`,
+            tabindex: selected ? '0' : '-1',
+            onclick: () => controller.setTab(tab),
+          },
+          h('span', {}, TAB_LABELS[tab]),
+          badge !== null && badge > 0
+            ? h('span', { className: 'tab-badge tabular' }, String(badge))
+            : null,
+        );
+      }),
+    );
+  }
+
+  function renderEmptyCourseState() {
+    return h(
+      'div',
+      { className: 'empty-state' },
+      h('h2', { className: 'empty-title' }, '欢迎使用 LiveDub 双语研习工作区'),
+      h(
+        'p',
+        { className: 'empty-desc' },
+        '导入公开课网页链接、SRT/VTT 字幕、LiveDub 录制 JSONL 或文本讲义，即可开始双语精读、笔记、术语管理与间隔重复闪卡。',
+      ),
+      h(
+        'div',
+        { className: 'toolbar-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary',
+            onclick: () =>
+              controller.setState((prev) => ({
+                ...prev,
+                modals: { ...prev.modals, importOpen: true },
+              })),
+          },
+          '+ 导入第一门课程',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-soft',
+            onclick: () => controller.setTab('live'),
+          },
+          '查看直播同传观察窗',
+        ),
+      ),
+    );
+  }
+
+  function renderCuesTab(state) {
+    if (!state.activeCourse) return renderEmptyCourseState();
+
+    const chapters = state.activeCourse.chapters || [];
+    const { items, total, offset, limit } = state.cuesPage;
+    const selectedSet = new Set(state.selectedCueIds);
+
+    const chapterStrip = chapters.length > 0
+      ? h(
+          'div',
+          { className: 'chapter-strip', 'aria-label': '章节跳转' },
+          chapters.map((ch) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'chip',
+                dataset: {
+                  active: state.focusMs >= ch.startMs && state.focusMs <= ch.endMs ? 'true' : 'false',
+                },
+                onclick: () => controller.jumpToChapter(ch.startMs),
+              },
+              h('span', { className: 'mono' }, formatTimeMs(ch.startMs)),
+              h('span', {}, ch.title || ch.id),
+            ),
+          ),
+        )
+      : null;
+
+    const searchBar = h(
+      'form',
+      {
+        className: 'toolbar-row',
+        onsubmit: (e) => {
+          e.preventDefault();
+          void controller.loadCues(0, drafts.cueQuery.trim());
+        },
+      },
+      h('input', {
+        type: 'search',
+        id: 'cue-search-input',
+        className: 'input search-input',
+        placeholder: '搜索双语字幕 / OCR 文本...',
+        'aria-label': '搜索双语字幕',
+        value: drafts.cueQuery,
+        oninput: (e) => {
+          drafts.cueQuery = e.target.value;
+        },
+      }),
+      h('button', { type: 'submit', className: 'btn btn-soft' }, '搜索'),
+      state.cuesPage.query
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost',
+              onclick: () => {
+                drafts.cueQuery = '';
+                void controller.loadCues(0, '');
+              },
+            },
+            '重置',
+          )
+        : null,
+    );
+
+    const cueRows = items.length === 0
+      ? h(
+          'div',
+          { className: 'empty-state' },
+          h('p', { className: 'empty-desc' }, '当前条件下没有字幕片段。'),
+        )
+      : h(
+          'div',
+          { className: 'cue-list' },
+          items.map((cue) => {
+            const isSelected = selectedSet.has(cue.id);
+            return h(
+              'div',
+              { className: 'cue-row', dataset: { selected: isSelected ? 'true' : 'false' } },
+              h(
+                'label',
+                { className: 'cue-check-wrap', 'aria-label': `选择字幕 ${formatTimeMs(cue.t0Ms)}` },
+                h('input', {
+                  type: 'checkbox',
+                  className: 'cue-check',
+                  checked: isSelected,
+                  onchange: () => void controller.toggleCue(cue.id),
+                }),
+              ),
+              h(
+                'div',
+                {
+                  className: 'cue-body',
+                  onclick: () => void controller.toggleCue(cue.id),
+                },
+                h(
+                  'div',
+                  { className: 'cue-meta mono' },
+                  h('span', {}, `${formatTimeMs(cue.t0Ms)} - ${formatTimeMs(cue.t1Ms)}`),
+                  cue.id ? h('span', {}, `#${cue.id}`) : null,
+                ),
+                cue.dst ? h('div', { className: 'cue-dst' }, cue.dst) : null,
+                cue.src ? h('div', { className: 'cue-src' }, cue.src) : null,
+                cue.ocr ? h('div', { className: 'cue-ocr' }, `OCR: ${cue.ocr}`) : null,
+              ),
+            );
+          }),
+        );
+
+    const startIdx = total === 0 ? 0 : offset + 1;
+    const endIdx = Math.min(total, offset + items.length);
+    const hasPrev = offset > 0;
+    const hasNext = offset + limit < total;
+
+    const pagination = h(
+      'div',
+      { className: 'pagination-bar' },
+      h('span', { className: 'tabular', style: 'color:var(--text-2);font-size:12px' }, `显示 ${startIdx}–${endIdx} / 共 ${total} 条`),
+      h(
+        'div',
+        { className: 'toolbar-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-soft',
+            disabled: !hasPrev,
+            onclick: () => void controller.loadCues(Math.max(0, offset - limit), state.cuesPage.query),
+          },
+          '上一页',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-soft',
+            disabled: !hasNext,
+            onclick: () => void controller.loadCues(offset + limit, state.cuesPage.query),
+          },
+          '下一页',
+        ),
+      ),
+    );
+
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, chapterStrip, searchBar, cueRows, pagination);
+  }
+
+  function renderNotesTab(state) {
+    if (!state.activeCourse) return renderEmptyCourseState();
+    syncNoteDraft(state);
+
+    const selectedCues = getSelectedCues(state);
+    const actionsRow = h(
+      'div',
+      { className: 'toolbar-row' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-soft',
+          onclick: () => {
+            drafts.noteLoadedId = '__new__';
+            drafts.noteTitle = '';
+            drafts.noteTime = formatTimeMs(state.focusMs || 0);
+            drafts.noteKind = 'note';
+            drafts.noteTags = '';
+            drafts.noteBody = '';
+            controller.setState((prev) => ({ ...prev, editingNoteId: null }));
+          },
+        },
+        '+ 新建笔记',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-primary',
+          onclick: () => void controller.exportAndOpenMarkdown(),
+        },
+        '导出并打开 Markdown',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-soft',
+          onclick: () => void controller.exportObsidian(),
+        },
+        '同步 Obsidian',
+      ),
+    );
+
+    const editor = h(
+      'form',
+      {
+        className: 'panel-card',
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (!drafts.noteBody.trim()) {
+            controller.notify({ title: '笔记正文不能为空', tone: 'warn' });
+            return;
+          }
+          const tags = drafts.noteTags
+            .split(/[,，]/)
+            .map((t) => t.trim())
+            .filter(Boolean);
+          const quotes = selectedCues.map((c) => ({
+            t0Ms: c.t0Ms ?? 0,
+            t1Ms: c.t1Ms ?? 0,
+            src: c.src || '',
+            dst: c.dst || '',
+          }));
+          void controller.saveNote({
+            ...(state.editingNoteId ? { id: state.editingNoteId } : {}),
+            tMs: parseMMSS(drafts.noteTime),
+            title: drafts.noteTitle.trim(),
+            kind: drafts.noteKind,
+            tags,
+            quotes,
+            body: drafts.noteBody,
+          });
+        },
+      },
+      h(
+        'div',
+        { className: 'toolbar-row' },
+        h('input', {
+          type: 'text',
+          id: 'note-title-input',
+          className: 'input search-input',
+          placeholder: '笔记标题（可选）',
+          'aria-label': '笔记标题',
+          value: drafts.noteTitle,
+          oninput: (e) => { drafts.noteTitle = e.target.value; },
+        }),
+        h('input', {
+          type: 'text',
+          id: 'note-time-input',
+          className: 'input mono',
+          style: 'width:92px',
+          placeholder: '00:00',
+          'aria-label': '时间戳 MM:SS',
+          value: drafts.noteTime,
+          oninput: (e) => { drafts.noteTime = e.target.value; },
+        }),
+        h(
+          'select',
+          {
+            className: 'select',
+            'aria-label': '笔记类型',
+            onchange: (e) => { drafts.noteKind = e.target.value; },
+          },
+          ['note', 'outline', 'quick', 'visual', 'quiz'].map((k) =>
+            h('option', { value: k, selected: drafts.noteKind === k }, k),
+          ),
+        ),
+      ),
+      h('input', {
+        type: 'text',
+        id: 'note-tags-input',
+        className: 'input',
+        placeholder: '标签（逗号分隔，例如 core, optimization）',
+        'aria-label': '笔记标签',
+        value: drafts.noteTags,
+        oninput: (e) => { drafts.noteTags = e.target.value; },
+      }),
+      h('textarea', {
+        id: 'note-body-input',
+        className: 'textarea',
+        placeholder: '输入 Markdown 笔记内容...',
+        'aria-label': '笔记正文',
+        value: drafts.noteBody,
+        oninput: (e) => { drafts.noteBody = e.target.value; },
+      }),
+      h(
+        'div',
+        { className: 'toolbar-row', style: 'justify-content:space-between' },
+        h(
+          'span',
+          { style: 'font-size:12px;color:var(--text-2)' },
+          selectedCues.length ? `将附带 ${selectedCues.length} 条选中字幕引用` : '可在字幕页勾选片段后引用',
+        ),
+        h(
+          'div',
+          { className: 'toolbar-row' },
+          state.editingNoteId
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-danger',
+                  onclick: () => void controller.deleteNote(state.editingNoteId),
+                },
+                '删除',
+              )
+            : null,
+          h('button', { type: 'submit', className: 'btn btn-primary' }, state.editingNoteId ? '保存修改' : '保存笔记'),
+        ),
+      ),
+    );
+
+    const list = state.notes.length === 0
+      ? h('div', { className: 'empty-state' }, h('p', { className: 'empty-desc' }, '本课程暂无笔记，请在上方编辑器新建。'))
+      : h(
+          'div',
+          { className: 'cue-list' },
+          state.notes.map((n) =>
+            h(
+              'article',
+              { className: 'note-item' },
+              h(
+                'div',
+                { className: 'note-item-header' },
+                h(
+                  'div',
+                  { className: 'toolbar-row' },
+                  h('span', { className: 'chip mono' }, formatTimeMs(n.tMs || 0)),
+                  h('span', { className: 'tag-pill' }, n.kind || 'note'),
+                  h('span', { className: 'note-title' }, n.title || '无标题笔记'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-ghost',
+                    onclick: () => {
+                      drafts.noteLoadedId = null;
+                      controller.setState((prev) => ({ ...prev, editingNoteId: n.id }));
+                    },
+                  },
+                  '编辑',
+                ),
+              ),
+              h('div', { className: 'note-body-preview' }, n.body),
+              Array.isArray(n.tags) && n.tags.length > 0
+                ? h(
+                    'div',
+                    { className: 'tag-row' },
+                    n.tags.map((t) => h('span', { className: 'tag-pill' }, `#${t}`)),
+                  )
+                : null,
+            ),
+          ),
+        );
+
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, actionsRow, editor, list);
+  }
+
+  function renderCardsTab(state) {
+    if (!state.activeCourse) return renderEmptyCourseState();
+
+    const cards = state.flashcards || [];
+    const dueCards = getDueFlashcards(state);
+    const activeCard = dueCards[0] || null;
+    const isFlipped = activeCard && state.flippedCardId === activeCard.id;
+
+    const summaryBar = h(
+      'div',
+      { className: 'surface-notice tabular' },
+      h('span', {}, `总闪卡 ${cards.length} 张 · 待复习 ${dueCards.length} 张`),
+      h(
+        'span',
+        { className: 'mono' },
+        [1, 2, 3, 4, 5].map((b) => `B${b}:${state.flashcardsSummary?.boxCounts?.[b] ?? 0}`).join(' '),
+      ),
+    );
+
+    const reviewStage = activeCard
+      ? h(
+          'div',
+          { className: 'flashcard-stage' },
+          h(
+            'div',
+            { className: 'toolbar-row', style: 'justify-content:space-between' },
+            h('span', { className: 'tag-pill mono' }, `Box ${activeCard.box || 1}`),
+            activeCard.tMs !== undefined
+              ? h('span', { className: 'tag-pill mono' }, formatTimeMs(activeCard.tMs))
+              : null,
+          ),
+          h('div', { className: 'flashcard-front' }, activeCard.front),
+          isFlipped
+            ? h('div', { className: 'flashcard-back' }, activeCard.back)
+            : null,
+          h(
+            'div',
+            { className: 'toolbar-row' },
+            !isFlipped
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-primary',
+                    onclick: () => controller.setState((prev) => ({ ...prev, flippedCardId: activeCard.id })),
+                  },
+                  '显示答案',
+                )
+              : [
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-danger',
+                      onclick: () => void controller.reviewCard(activeCard.id, 'again'),
+                    },
+                    '重来 (10m)',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-soft',
+                      onclick: () => void controller.reviewCard(activeCard.id, 'good'),
+                    },
+                    '记住 (Good)',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-primary',
+                      onclick: () => void controller.reviewCard(activeCard.id, 'easy'),
+                    },
+                    '简单 (Easy)',
+                  ),
+                ],
+          ),
+        )
+      : h(
+          'div',
+          { className: 'empty-state' },
+          h('p', { className: 'empty-desc' }, cards.length ? '当前课程到期闪卡已全部复习完成！' : '暂无闪卡，可在下方快速创建。'),
+        );
+
+    const createForm = h(
+      'form',
+      {
+        className: 'panel-card',
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (!drafts.cardFront.trim() || !drafts.cardBack.trim()) {
+            controller.notify({ title: '请填写正面问题与背面答案', tone: 'warn' });
+            return;
+          }
+          const firstCue = getSelectedCues(state)[0];
+          void controller.upsertCard({
+            front: drafts.cardFront.trim(),
+            back: drafts.cardBack.trim(),
+            ...(firstCue ? { cueId: firstCue.id, tMs: firstCue.t0Ms } : { tMs: state.focusMs || 0 }),
+          }).then((created) => {
+            if (created) {
+              drafts.cardFront = '';
+              drafts.cardBack = '';
+              controller.setState((prev) => ({ ...prev }));
+            }
+          });
+        },
+      },
+      h('strong', {}, '+ 新建 Leitner 闪卡'),
+      h('input', {
+        type: 'text',
+        id: 'card-front-input',
+        className: 'input',
+        placeholder: '正面（问题 / 概念）',
+        'aria-label': '闪卡正面',
+        value: drafts.cardFront,
+        oninput: (e) => { drafts.cardFront = e.target.value; },
+      }),
+      h('textarea', {
+        id: 'card-back-input',
+        className: 'textarea',
+        style: 'min-height:68px',
+        placeholder: '背面（解答 / 类比 / 公式）',
+        'aria-label': '闪卡背面',
+        value: drafts.cardBack,
+        oninput: (e) => { drafts.cardBack = e.target.value; },
+      }),
+      h(
+        'div',
+        { className: 'modal-actions' },
+        h('button', { type: 'submit', className: 'btn btn-primary' }, '添加闪卡'),
+      ),
+    );
+
+    const list = cards.length > 0
+      ? h(
+          'div',
+          { className: 'cue-list' },
+          cards.map((c) =>
+            h(
+              'div',
+              { className: 'glossary-row' },
+              h(
+                'div',
+                { style: 'min-width:0' },
+                h('div', { style: 'font-weight:600;color:var(--text-strong)' }, c.front),
+                h('div', { className: 'mono', style: 'font-size:11.5px;color:var(--text-2);margin-top:2px' }, `Box ${c.box || 1} · ${c.lastResult || 'new'}`),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-ghost',
+                  'aria-label': `删除闪卡 ${c.front}`,
+                  onclick: () => void controller.deleteCard(c.id),
+                },
+                '删除',
+              ),
+            ),
+          ),
+        )
+      : null;
+
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, summaryBar, reviewStage, createForm, list);
+  }
+
+  function renderGlossaryTab(state) {
+    const courseTerms = state.activeCourseId ? (state.glossary.byCourse[state.activeCourseId] || []) : [];
+    const globalTerms = state.glossary.global || [];
+
+    const addForm = h(
+      'form',
+      {
+        className: 'panel-card',
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (!drafts.termSrc.trim() || !drafts.termDst.trim()) {
+            controller.notify({ title: '请填写原文术语和译名', tone: 'warn' });
+            return;
+          }
+          const scope = state.activeCourseId ? drafts.termScope : 'global';
+          void controller.upsertGlossary(
+            [{
+              src: drafts.termSrc.trim(),
+              dst: drafts.termDst.trim(),
+              ...(drafts.termNote.trim() ? { note: drafts.termNote.trim() } : {}),
+            }],
+            scope,
+          ).then((ok) => {
+            if (ok) {
+              drafts.termSrc = '';
+              drafts.termDst = '';
+              drafts.termNote = '';
+              controller.setState((prev) => ({ ...prev }));
+            }
+          });
+        },
+      },
+      h('strong', {}, '添加 / 更新双语术语'),
+      h(
+        'div',
+        { className: 'toolbar-row' },
+        h('input', {
+          type: 'text',
+          id: 'term-src-input',
+          className: 'input search-input',
+          placeholder: '原文术语（如 gradient descent）',
+          'aria-label': '原文术语',
+          value: drafts.termSrc,
+          oninput: (e) => { drafts.termSrc = e.target.value; },
+        }),
+        h('input', {
+          type: 'text',
+          id: 'term-dst-input',
+          className: 'input search-input',
+          placeholder: '译名（如 梯度下降）',
+          'aria-label': '译名',
+          value: drafts.termDst,
+          oninput: (e) => { drafts.termDst = e.target.value; },
+        }),
+        h(
+          'select',
+          {
+            className: 'select',
+            'aria-label': '术语作用域',
+            onchange: (e) => { drafts.termScope = e.target.value; },
+          },
+          state.activeCourseId
+            ? [
+                h('option', { value: 'course', selected: drafts.termScope === 'course' }, '当前课程'),
+                h('option', { value: 'global', selected: drafts.termScope === 'global' }, '全局术语库'),
+              ]
+            : [h('option', { value: 'global', selected: true }, '全局术语库')],
+        ),
+      ),
+      h(
+        'div',
+        { className: 'toolbar-row' },
+        h('input', {
+          type: 'text',
+          id: 'term-note-input',
+          className: 'input search-input',
+          placeholder: '补充说明（可选）',
+          'aria-label': '术语说明',
+          value: drafts.termNote,
+          oninput: (e) => { drafts.termNote = e.target.value; },
+        }),
+        h('button', { type: 'submit', className: 'btn btn-primary' }, '保存术语'),
+      ),
+    );
+
+    const renderTermGroup = (title, list, scope) => h(
+      'div',
+      { style: 'display:flex;flex-direction:column;gap:8px' },
+      h('h3', { style: 'margin:0;font-size:13px;color:var(--text-2)' }, `${title} (${list.length})`),
+      list.length === 0
+        ? h('p', { className: 'empty-desc', style: 'font-size:12px' }, '暂无术语条目。')
+        : list.map((t) =>
+            h(
+              'div',
+              { className: 'glossary-row' },
+              h(
+                'div',
+                {},
+                h('div', {}, h('strong', {}, t.src), ' → ', h('span', { style: 'color:var(--accent)' }, t.dst)),
+                t.note ? h('div', { style: 'font-size:12px;color:var(--text-2)' }, t.note) : null,
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-ghost',
+                  'aria-label': `删除术语 ${t.src}`,
+                  onclick: () => void controller.removeGlossary([t.src], scope),
+                },
+                '移除',
+              ),
+            ),
+          ),
+    );
+
+    return h(
+      'div',
+      { style: 'display:flex;flex-direction:column;gap:14px' },
+      addForm,
+      state.activeCourseId ? renderTermGroup('当前课程术语', courseTerms, 'course') : null,
+      renderTermGroup('全局术语', globalTerms, 'global'),
+    );
+  }
+
+  function renderLiveTab(state) {
+    const online = Boolean(state.live?.engineOnline);
+    const events = state.liveEvents || [];
+
+    const headerCard = h(
+      'div',
+      { className: 'panel-card' },
+      h(
+        'div',
+        { className: 'toolbar-row', style: 'justify-content:space-between' },
+        h(
+          'div',
+          { className: 'toolbar-row' },
+          h(
+            'span',
+            { className: 'status-pill', dataset: { tone: online ? 'ok' : 'warn' } },
+            h('span', { className: 'status-dot', 'aria-hidden': 'true' }),
+            h('span', {}, online ? `实时引擎在线 · ${state.live.activeSessions} 个会话` : '实时引擎离线'),
+          ),
+          h('span', { className: 'mono', style: 'font-size:12px;color:var(--text-2)' }, state.settings.engineUrl),
+        ),
+        h(
+          'div',
+          { className: 'toolbar-row' },
+          h(
+            'label',
+            { className: 'toolbar-row', style: 'cursor:pointer;font-size:12.5px' },
+            h('input', {
+              type: 'checkbox',
+              checked: state.livePolling,
+              onchange: (e) => controller.setLivePolling(e.target.checked),
+            }),
+            h('span', {}, '自动轮询 (2.5s)'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-soft',
+              onclick: () => void controller.pollLive(),
+            },
+            '立即刷新',
+          ),
+        ),
+      ),
+      !online
+        ? h(
+            'p',
+            { style: 'margin:0;font-size:12px;color:var(--text-2)' },
+            '本地实时引擎未运行（可在仓库目录运行 `npm start` 启动 127.0.0.1:8787）；离线课程学习、笔记与闪卡不受影响。',
+          )
+        : null,
+    );
+
+    const feed = events.length === 0
+      ? h('div', { className: 'empty-state' }, h('p', { className: 'empty-desc' }, '暂无实时同传事件。'))
+      : h(
+          'div',
+          { className: 'cue-list' },
+          events.slice().reverse().map((ev) =>
+            h(
+              'div',
+              { className: 'live-row' },
+              h(
+                'div',
+                {},
+                h('div', { className: 'mono', style: 'font-size:11.5px;color:var(--text-2)' }, `#${ev.seq} · ${ev.type} · ${ev.sessionId || ''}`),
+                h('div', { style: 'margin-top:2px' }, ev.payload?.text || ev.text || JSON.stringify(ev.payload || {})),
+              ),
+            ),
+          ),
+        );
+
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, headerCard, feed);
+  }
+
+  function renderActionDock(state) {
+    if (!state.activeCourse || state.tab !== 'cues') return null;
+    const { canMessage, canUpdateContext, isGlobalSurface } = state.capabilities;
+    const selectedCount = state.selectedCueIds.length;
+
+    if (isGlobalSurface) {
+      return h(
+        'div',
+        { className: 'action-dock' },
+        h('span', { style: 'font-size:12px;color:var(--text-2)' }, '请在对话侧边栏打开以发送到对话'),
+      );
+    }
+
+    return h(
+      'div',
+      { className: 'action-dock' },
+      canUpdateContext
+        ? h(
+            'div',
+            { className: 'toolbar-row' },
+            h('span', { className: 'tabular', style: 'font-size:12px;color:var(--text-2)' }, `已选 ${selectedCount} 条字幕`),
+            selectedCount > 0
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-ghost',
+                    onclick: () => void controller.clearSelection(),
+                  },
+                  '清除选中',
+                )
+              : null,
+          )
+        : null,
+      canMessage
+        ? h(
+            'div',
+            { className: 'prompt-group' },
+            Object.values(STUDY_PRESETS).map((preset) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: preset.id === 'feynman' ? 'btn btn-primary' : 'btn btn-soft',
+                  onclick: () => void controller.sendStudyPrompt(preset.id),
+                },
+                preset.label,
+              ),
+            ),
+          )
+        : null,
+    );
+  }
+
+  function renderImportModal(state) {
+    if (!state.modals.importOpen) return null;
+    const close = () =>
+      controller.setState((prev) => ({
+        ...prev,
+        modals: { ...prev.modals, importOpen: false },
+      }));
+
+    return h(
+      'div',
+      {
+        className: 'modal-backdrop',
+        onclick: (e) => {
+          if (e.target === e.currentTarget) close();
+        },
+        onkeydown: (e) => {
+          if (e.key === 'Escape') close();
+        },
+      },
+      h(
+        'form',
+        {
+          className: 'modal-dialog',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': 'import-modal-title',
+          onsubmit: (e) => {
+            e.preventDefault();
+            const source = drafts.importSource.trim();
+            if (!source) {
+              controller.notify({ title: '请填写课程链接、文件路径或标识', tone: 'warn' });
+              return;
+            }
+            void controller.importCourse({
+              source,
+              format: drafts.importFormat,
+              ...(drafts.importTitle.trim() ? { title: drafts.importTitle.trim() } : {}),
+              ...(drafts.importContent.trim() ? { content: drafts.importContent } : {}),
+              langFrom: state.settings.langFrom,
+              langTo: state.settings.langTo,
+            });
+          },
+        },
+        h(
+          'div',
+          { className: 'modal-header' },
+          h('h2', { id: 'import-modal-title', className: 'modal-title' }, '导入课程'),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, '✕'),
+        ),
+        h(
+          'label',
+          { className: 'field' },
+          h('span', { className: 'field-label' }, '来源（http(s) 链接 / 本地文件路径 / 课程代号）'),
+          h('input', {
+            type: 'text',
+            id: 'import-source-input',
+            className: 'input',
+            placeholder: 'https://... 或 /path/to/lec01.vtt 或 cs229-lec01',
+            value: drafts.importSource,
+            oninput: (e) => { drafts.importSource = e.target.value; },
+          }),
+        ),
+        h(
+          'div',
+          { className: 'toolbar-row' },
+          h(
+            'label',
+            { className: 'field', style: 'flex:1' },
+            h('span', { className: 'field-label' }, '课程标题（可选）'),
+            h('input', {
+              type: 'text',
+              id: 'import-title-input',
+              className: 'input',
+              placeholder: '自动识别或手动命名',
+              value: drafts.importTitle,
+              oninput: (e) => { drafts.importTitle = e.target.value; },
+            }),
+          ),
+          h(
+            'label',
+            { className: 'field' },
+            h('span', { className: 'field-label' }, '格式'),
+            h(
+              'select',
+              {
+                className: 'select',
+                onchange: (e) => { drafts.importFormat = e.target.value; },
+              },
+              ['auto', 'url', 'srt', 'vtt', 'jsonl', 'text'].map((fmt) =>
+                h('option', { value: fmt, selected: drafts.importFormat === fmt }, fmt),
+              ),
+            ),
+          ),
+        ),
+        h(
+          'label',
+          { className: 'field' },
+          h('span', { className: 'field-label' }, '粘贴字幕 / 讲义内容（URL 或本地文件时留空）'),
+          h('textarea', {
+            id: 'import-content-input',
+            className: 'textarea',
+            placeholder: '粘贴 SRT / VTT / JSONL / 纯文本...',
+            value: drafts.importContent,
+            oninput: (e) => { drafts.importContent = e.target.value; },
+          }),
+        ),
+        h(
+          'div',
+          { className: 'modal-actions' },
+          h('button', { type: 'button', className: 'btn btn-soft', onclick: close }, '取消'),
+          h('button', { type: 'submit', className: 'btn btn-primary' }, '导入课程'),
+        ),
+      ),
+    );
+  }
+
+  function renderSettingsModal(state) {
+    if (!state.modals.settingsOpen) return null;
+    const s = state.settings;
+    let theme = s.theme || 'auto';
+    let langFrom = s.langFrom || 'en';
+    let langTo = s.langTo || 'zh';
+    let engineUrl = s.engineUrl || 'http://127.0.0.1:8787';
+    let obsidianEnabled = Boolean(s.obsidian?.enabled);
+    let obsidianDir = s.obsidian?.dir || '';
+    let obsidianAuto = Boolean(s.obsidian?.autoExport);
+
+    const close = () =>
+      controller.setState((prev) => ({
+        ...prev,
+        modals: { ...prev.modals, settingsOpen: false },
+      }));
+
+    return h(
+      'div',
+      {
+        className: 'modal-backdrop',
+        onclick: (e) => {
+          if (e.target === e.currentTarget) close();
+        },
+        onkeydown: (e) => {
+          if (e.key === 'Escape') close();
+        },
+      },
+      h(
+        'form',
+        {
+          className: 'modal-dialog',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': 'settings-modal-title',
+          onsubmit: (e) => {
+            e.preventDefault();
+            void controller.saveSettings({
+              theme,
+              langFrom: langFrom.trim(),
+              langTo: langTo.trim(),
+              engineUrl: engineUrl.trim(),
+              obsidian: {
+                enabled: obsidianEnabled,
+                dir: obsidianDir.trim(),
+                autoExport: obsidianAuto,
+              },
+            });
+          },
+        },
+        h(
+          'div',
+          { className: 'modal-header' },
+          h('h2', { id: 'settings-modal-title', className: 'modal-title' }, 'LiveDub 设置'),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, '✕'),
+        ),
+        h(
+          'div',
+          { className: 'toolbar-row' },
+          h(
+            'label',
+            { className: 'field', style: 'flex:1' },
+            h('span', { className: 'field-label' }, '主题'),
+            h(
+              'select',
+              { className: 'select', onchange: (e) => { theme = e.target.value; } },
+              [
+                h('option', { value: 'auto', selected: theme === 'auto' }, '跟随宿主 (auto)'),
+                h('option', { value: 'dark', selected: theme === 'dark' }, '深色 (dark)'),
+                h('option', { value: 'light', selected: theme === 'light' }, '浅色 (light)'),
+              ],
+            ),
+          ),
+          h(
+            'label',
+            { className: 'field', style: 'width:90px' },
+            h('span', { className: 'field-label' }, '源语言'),
+            h('input', { type: 'text', className: 'input', value: langFrom, oninput: (e) => { langFrom = e.target.value; } }),
+          ),
+          h(
+            'label',
+            { className: 'field', style: 'width:90px' },
+            h('span', { className: 'field-label' }, '目标语言'),
+            h('input', { type: 'text', className: 'input', value: langTo, oninput: (e) => { langTo = e.target.value; } }),
+          ),
+        ),
+        h(
+          'label',
+          { className: 'field' },
+          h('span', { className: 'field-label' }, '实时引擎地址（仅限本机回环）'),
+          h('input', { type: 'text', className: 'input mono', value: engineUrl, oninput: (e) => { engineUrl = e.target.value; } }),
+        ),
+        h(
+          'label',
+          { className: 'toolbar-row', style: 'cursor:pointer' },
+          h('input', { type: 'checkbox', checked: obsidianEnabled, onchange: (e) => { obsidianEnabled = e.target.checked; } }),
+          h('span', {}, '启用 Obsidian Vault 同步'),
+        ),
+        h(
+          'label',
+          { className: 'field' },
+          h('span', { className: 'field-label' }, 'Obsidian 目录路径'),
+          h('input', { type: 'text', className: 'input mono', placeholder: '~/Documents/Obsidian/LiveDub', value: obsidianDir, oninput: (e) => { obsidianDir = e.target.value; } }),
+        ),
+        h(
+          'label',
+          { className: 'toolbar-row', style: 'cursor:pointer' },
+          h('input', { type: 'checkbox', checked: obsidianAuto, onchange: (e) => { obsidianAuto = e.target.checked; } }),
+          h('span', {}, '保存笔记时自动同步 Obsidian'),
+        ),
+        h(
+          'div',
+          { className: 'modal-actions' },
+          h('button', { type: 'button', className: 'btn btn-soft', onclick: close }, '取消'),
+          h('button', { type: 'submit', className: 'btn btn-primary' }, '保存设置'),
+        ),
+      ),
+    );
+  }
+
+  function renderToasts(state) {
+    return h(
+      'div',
+      { className: 'toast-stack', 'aria-live': 'polite', 'aria-atomic': 'false' },
+      state.toasts.map((t) =>
+        h(
+          'div',
+          { className: 'toast', dataset: { tone: t.tone || 'info' }, role: 'status' },
+          h(
+            'div',
+            {},
+            h('div', { className: 'toast-title' }, t.title),
+            t.detail ? h('div', { className: 'toast-detail' }, t.detail) : null,
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-icon',
+              'aria-label': '关闭提示',
+              onclick: () => controller.dismissToast(t.id),
+            },
+            '✕',
+          ),
+        ),
+      ),
+    );
+  }
+
+  function render(state) {
+    const activeEl = document.activeElement;
+    const focusId = activeEl && activeEl.id && rootEl.contains(activeEl) ? activeEl.id : null;
+    const selStart = activeEl && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+    const selEnd = activeEl && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
+
+    let tabContent;
+    if (state.tab === 'cues') tabContent = renderCuesTab(state);
+    else if (state.tab === 'notes') tabContent = renderNotesTab(state);
+    else if (state.tab === 'cards') tabContent = renderCardsTab(state);
+    else if (state.tab === 'glossary') tabContent = renderGlossaryTab(state);
+    else tabContent = renderLiveTab(state);
+
+    const shell = h(
+      'div',
+      { className: 'app-shell' },
+      renderHeader(state),
+      h(
+        'div',
+        { className: 'workspace-grid' },
+        renderLibraryRail(state),
+        h(
+          'main',
+          { className: 'study-stage' },
+          renderTablist(state),
+          h(
+            'section',
+            {
+              className: 'tabpanel',
+              role: 'tabpanel',
+              id: `panel-${state.tab}`,
+              'aria-labelledby': `tab-${state.tab}`,
+            },
+            state.loading
+              ? h('div', { className: 'surface-notice' }, '正在同步 LiveDub 工作区...')
+              : null,
+            state.error
+              ? h('div', { className: 'surface-notice', style: 'color:var(--err)' }, state.error)
+              : null,
+            tabContent,
+          ),
+          renderActionDock(state),
+        ),
+      ),
+      renderImportModal(state),
+      renderSettingsModal(state),
+      renderToasts(state),
+    );
+
+    rootEl.replaceChildren(shell);
+
+    if (focusId) {
+      const nextFocus = document.getElementById(focusId);
+      if (nextFocus) {
+        nextFocus.focus({ preventScroll: true });
+        if (selStart !== null && typeof nextFocus.setSelectionRange === 'function') {
+          try {
+            nextFocus.setSelectionRange(selStart, selEnd ?? selStart);
+          } catch {
+            // ignore non-selectable inputs
+          }
+        }
+      }
+    }
+  }
+
+  return { render };
+}

@@ -3,6 +3,26 @@
 All notable changes to livedub are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Antigravity (`agy`) 学习插件**（`plugins/agy/`，SDD 规范见 [docs/specs/agy-learning-plugin.md](docs/specs/agy-learning-plugin.md)）：
+  - **零依赖 Stdio MCP Server v1.1**（`plugins/agy/backend/`）：14 个工具（7 个模型+UI 工具：`open_study_pane`、`import_course`、`get_lecture_context`、`manage_study_notes`、`manage_glossary`、`manage_flashcards`、`get_live_status`；7 个仅 UI 工具：`app_get_bootstrap`、`app_list_cues`、`app_save_note`、`app_delete_note`、`app_save_settings`、`app_manage_flashcards`、`app_poll_live`），强制模型输出 `<= 64 KiB` 截断保护；
+  - **动态资源与 Prompts**：`ui://livedub/study.html`（`text/html;profile=mcp-app`）、`livedub://course/{courseId}/summary` 与 `/notes` 资源模板，以及 `feynman_explain` / `code_along_exercise` / `recall_quiz_3q` / `chapter_synthesis` 4 个 MCP Prompts；
+  - **隔离单文件 MCP App UI**（`plugins/agy/frontend/` → `plugins/agy/ui/study.html`）：基于 `@modelcontextprotocol/ext-apps` + `esbuild` 打包，支持 `aux_pane` 窄侧栏与 `global` 双栏课程库、`resource_link` 上下文附着、3 个一键学习动作、jade/ink 融合宿主 CSS 变量，零 `localStorage` 与零外链；
+  - **4 套学习 Skill**（`plugins/agy/skills/`）：`livedub-study`、`livedub-code-along`、`livedub-recall-review`、`livedub-live-companion`；
+  - **构建与自包含安装脚本**：`scripts/build-agy-plugin.mjs`、`scripts/install-agy-plugin.mjs`（支持 `--clean` / `--check` / `--dry-run`）；
+  - **只读实时观察接口**：`engine/server.mjs` 新增有界环形事件缓冲（上限 200）与 `GET /api/live/events?since=<seq>`；
+  - **TDD 测试套件**：新增 `tests/engine-hardening.test.mjs`、`tests/agy-backend.test.mjs`、`tests/agy-frontend.test.mjs`、`tests/agy-skills.test.mjs`、`tests/agy-e2e.test.mjs`。
+
+### Security & Fixed
+
+- **HTTP Origin/CORS 白名单**：`engine/server.mjs` 移除 `/api/*` 与 `/health` 通配符 `Access-Control-Allow-Origin: *`，仅反射扩展/本机回环 Origin 并返回 `Vary: Origin`，非白名单 Origin（含 `Origin: null`）返回 `403 forbidden_origin`；
+- **IPv6 SSRF 加固**：`engine/page/parse.mjs` 拦截 `::`、`fc00::/7`、`fe80::/10` 及十六进制/点分 `::ffff:0:0/96` 映射至禁访 IPv4 的地址；
+- **有界缓冲与 WS 分片保护**：`engine/asr/stream-cloud.mjs` 增加 `maxBufferMs`（默认 30s）滑动窗口上限并释放已回放片段；`engine/ws.mjs` 将 `_parseFrame()` 纳入 `try/catch` 并限制分片累计字节数（超限返回 `1009`）；
+- **测试稳定性**：修复 `tests/studio.test.mjs` 跨时区日期断言及 `waitFor` 对 async predicate 的 Promise 真值竞态。
+
 ## [0.7.0] - 2026-10-30
 
 前端设计优化：统一三端设计语言，工作台布局重构与命令面板，笔记工作区、扩展浮层/面板/popup、macOS 悬浮窗与设置面板。

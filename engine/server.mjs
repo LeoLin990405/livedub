@@ -64,6 +64,9 @@ export const DEFAULT_READY_TIMEOUT_MS = 35_000;
 export const DEFAULT_HELLO_TIMEOUT_MS = 30_000;
 /** 音频帧积压上限（每帧 100ms，约 20s），超了丢帧防内存膨胀 */
 const MAX_QUEUED_AUDIO_FRAMES = 200;
+/** /api/live/events 内存环形缓冲区上限 */
+const LIVE_EVENTS_CAP = 200;
+const LIVE_EVENT_TYPES = new Set([MSG.SEGMENT, MSG.STATUS, MSG.VISUAL_CONTEXT, 'visual_context']);
 /** 音色列表接口单步超时 */
 const VOICES_TIMEOUT_MS = 5_000;
 /** UI 设置（工作台选择，持久化到 data/ui-settings.json，只影响之后建立的会话） */
@@ -330,6 +333,29 @@ export function countActiveSessions(state) {
     if (conn.phase === 'initializing' || conn.phase === 'ready') count += 1;
   }
   return count;
+}
+
+function shouldRecordLiveEvent(event) {
+  if (!event || typeof event !== 'object') return false;
+  if (event.type === MSG.TRANSLATION) return event.final === true;
+  return LIVE_EVENT_TYPES.has(event.type);
+}
+
+function recordLiveEvent(state, sessionId, event) {
+  if (!state || !Array.isArray(state.liveEvents) || !shouldRecordLiveEvent(event)) return null;
+  state.liveEventSeq = (state.liveEventSeq ?? 0) + 1;
+  const entry = {
+    seq: state.liveEventSeq,
+    sessionId: sessionId ?? null,
+    type: event.type,
+    ts: Date.now(),
+    payload: scrubSecrets(event),
+  };
+  state.liveEvents.push(entry);
+  if (state.liveEvents.length > LIVE_EVENTS_CAP) {
+    state.liveEvents.splice(0, state.liveEvents.length - LIVE_EVENTS_CAP);
+  }
+  return entry;
 }
 
 /** server.maxSessions 解析：优先 options，其次 config.server.maxSessions，非法回退 4 */
@@ -2015,6 +2041,7 @@ function allowedMethodsForPath(pathname) {
   if (pathname.startsWith('/api/notes/')) return ['PUT', 'DELETE'];
   if (pathname === '/api/translate') return ['POST'];
   if (pathname === '/api/page/parse') return ['POST'];
+  if (pathname === '/api/live/events') return ['GET', 'HEAD'];
   if (pathname.startsWith('/api/vision/')) {
     if (pathname === '/api/vision/health') return ['GET', 'HEAD'];
     return ['POST'];
@@ -2555,9 +2582,20 @@ function createRequestHandler(state) {
 
     const isApi = pathname === '/health' || pathname.startsWith('/api/');
     const allowedMethods = allowedMethodsForPath(pathname);
+    const originHeader = req.headers.origin;
+    const hasOrigin = originHeader !== undefined;
+    const originAllowed = hasOrigin && typeof originHeader === 'string' && originHeader.length > 0 && isAllowedOrigin(originHeader);
+
+    if (hasOrigin && !originAllowed && (isApi || method === 'OPTIONS')) {
+      return sendJson(res, 403, { ok: false, error: 'forbidden_origin' });
+    }
+
+    if (originAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', originHeader);
+      res.setHeader('Vary', 'Origin');
+    }
 
     if (method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Methods', `${allowedMethods.join(',')},OPTIONS`);
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       res.writeHead(204, { 'Cache-Control': 'no-store' });
@@ -2565,7 +2603,6 @@ function createRequestHandler(state) {
     }
 
     if (isApi) {
-      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cache-Control', 'no-store');
     }
 
@@ -2665,6 +2702,24 @@ function createRequestHandler(state) {
 
       if (pathname === '/api/voices') {
         return await sendVoicesPayload(state, req, res, method === 'HEAD');
+      }
+
+      if (pathname === '/api/live/events') {
+        const sinceRaw = url.searchParams.get('since');
+        const sinceNum = sinceRaw !== null && sinceRaw !== '' ? Number(sinceRaw) : 0;
+        const since = Number.isFinite(sinceNum) && sinceNum >= 0 ? Math.floor(sinceNum) : 0;
+        const events = state.liveEvents.filter((ev) => ev.seq > since);
+        return sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            seq: state.liveEventSeq ?? 0,
+            sessions: countActiveSessions(state),
+            events,
+          },
+          { head: method === 'HEAD' },
+        );
       }
 
       if (pathname === '/ws') {
@@ -2771,6 +2826,7 @@ function handleWebSocketConnection(ws, req, state) {
   /** 会话事件出口：拦截 ready/bye 做连接状态管理，其余原样下发 */
   const emitToClient = (event) => {
     if (!event || typeof event !== 'object') return;
+    recordLiveEvent(state, conn.sessionId, event);
     if (event.type === MSG.READY) {
       conn.readyAt = Date.now();
       conn.phase = 'ready';
@@ -2861,6 +2917,9 @@ function handleWebSocketConnection(ws, req, state) {
     if (!session || typeof session.onJson !== 'function') {
       sendError('server', `会话尚未就绪，忽略 ${msg.type} 消息`, { recoverable: true });
       return;
+    }
+    if (msg && (msg.type === MSG.VISUAL_CONTEXT || msg.type === 'visual_context')) {
+      recordLiveEvent(state, conn.sessionId, msg);
     }
     try {
       const maybe = session.onJson(msg);
@@ -3335,6 +3394,8 @@ export async function startServer(options = {}) {
     sessionFactory,
     mode,
     sessions: new Set(),
+    liveEvents: [],
+    liveEventSeq: 0,
     totalSessions: 0,
     maxSessions: resolveMaxSessions(config, options),
     startedAt: Date.now(),

@@ -33,6 +33,7 @@ export class WebSocketConnection extends EventEmitter {
     this.log = log;
     this.buffer = Buffer.alloc(0);
     this.fragments = [];
+    this.fragmentBytes = 0;
     this.fragmentOpcode = null;
     this.closed = false;
     this.readyState = 'open';
@@ -59,13 +60,15 @@ export class WebSocketConnection extends EventEmitter {
     if (this.closed) return;
     this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     for (;;) {
-      const frame = this._parseFrame();
-      if (!frame) return;
       try {
+        const frame = this._parseFrame();
+        if (!frame) return;
         this._handleFrame(frame);
       } catch (err) {
         this.log('ws frame error', err?.message);
-        this.close(1002, 'protocol error');
+        const code = err?.code === 1009 ? 1009 : 1002;
+        const reason = code === 1009 ? 'message too big' : 'protocol error';
+        this.close(code, reason);
         return;
       }
       if (this.closed) return;
@@ -90,11 +93,19 @@ export class WebSocketConnection extends EventEmitter {
     } else if (len === 127) {
       if (b.length < 10) return null;
       const big = b.readBigUInt64BE(2);
-      if (big > BigInt(this.maxPayload)) throw new Error('payload too large');
+      if (big > BigInt(this.maxPayload)) {
+        const err = new Error('payload too large');
+        err.code = 1009;
+        throw err;
+      }
       len = Number(big);
       off = 10;
     }
-    if (len > this.maxPayload) throw new Error('payload too large');
+    if (len > this.maxPayload) {
+      const err = new Error('payload too large');
+      err.code = 1009;
+      throw err;
+    }
     const maskLen = masked ? 4 : 0;
     if (b.length < off + maskLen + len) return null;
     let payload;
@@ -134,10 +145,22 @@ export class WebSocketConnection extends EventEmitter {
     }
     if (opcode === OP_CONT) {
       if (this.fragmentOpcode == null) throw new Error('unexpected continuation frame');
+      this.fragmentBytes += payload.length;
+      if (this.fragmentBytes > this.maxPayload) {
+        const err = new Error('payload too large');
+        err.code = 1009;
+        throw err;
+      }
       this.fragments.push(payload);
     } else if (opcode === OP_TEXT || opcode === OP_BINARY) {
       if (this.fragmentOpcode != null) throw new Error('new message before fragmented one finished');
       this.fragmentOpcode = opcode;
+      this.fragmentBytes = payload.length;
+      if (this.fragmentBytes > this.maxPayload) {
+        const err = new Error('payload too large');
+        err.code = 1009;
+        throw err;
+      }
       this.fragments.push(payload);
     } else {
       throw new Error(`unsupported opcode ${opcode}`);
@@ -146,6 +169,7 @@ export class WebSocketConnection extends EventEmitter {
     const data = Buffer.concat(this.fragments);
     const op = this.fragmentOpcode;
     this.fragments = [];
+    this.fragmentBytes = 0;
     this.fragmentOpcode = null;
     if (op === OP_TEXT) this.emit('message', data.toString('utf8'), false);
     else this.emit('message', data, true);
