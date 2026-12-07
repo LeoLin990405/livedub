@@ -324,6 +324,22 @@ does not fetch third-party pages directly.
 
 All screenshots below are real artifacts from the repository's `docs/assets/` directory.
 
+### Antigravity (`agy`) MCP App
+
+| Global workspace · Bilingual cues | Course internal causal graph |
+|---|---|
+| ![agy cues dark](assets/agy-study-cues-dark.png) | ![agy causal dark](assets/agy-causal-graph-dark.png) |
+
+| Leitner causal flashcards · Anki TSV | Global library search (`⌘/Ctrl+Shift+F`) |
+|---|---|
+| ![agy flashcards dark](assets/agy-flashcards-dark.png) | ![agy search dark](assets/agy-search-modal-dark.png) |
+
+| Narrow `aux_pane` sidebar (`480px`, light) |
+|---|
+| ![agy aux pane light](assets/agy-aux-pane-light.png) |
+
+### Studio, Chrome extension, and macOS overlay
+
 | Studio v0.7 dark | Studio v0.7 light |
 |---|---|
 | ![studio dark](assets/ui-dark-home.png) | ![studio light](assets/ui-light-home.png) |
