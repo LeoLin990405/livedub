@@ -1,5 +1,7 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 
@@ -36,15 +38,21 @@ const jsResult = await esbuild.build({
   plugins: [trimZodLocalesPlugin],
 });
 
-const cssResult = await esbuild.build({
-  entryPoints: [ENTRY_CSS],
-  bundle: true,
-  minify: true,
-  write: false,
-});
+const tmpCssDir = fs.mkdtempSync(path.join(os.tmpdir(), 'livedub-tw-'));
+const tmpCssOut = path.join(tmpCssDir, 'out.css');
+let cssCode = '';
+try {
+  const twBin = path.join(HERE, 'node_modules', '.bin', process.platform === 'win32' ? 'tailwindcss.cmd' : 'tailwindcss');
+  execFileSync(twBin, ['-i', ENTRY_CSS, '-o', tmpCssOut, '--minify'], {
+    cwd: HERE,
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  cssCode = fs.readFileSync(tmpCssOut, 'utf8').replace(/<\/style/gi, '<\\/style');
+} finally {
+  fs.rmSync(tmpCssDir, { recursive: true, force: true });
+}
 
 const jsCode = jsResult.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
-const cssCode = cssResult.outputFiles[0].text.replace(/<\/style/gi, '<\\/style');
 
 const html = `<!doctype html>
 <html lang="zh-CN">
