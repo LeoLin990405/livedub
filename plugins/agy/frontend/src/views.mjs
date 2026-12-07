@@ -16,6 +16,98 @@ const TAB_LABELS = {
   live: '直播',
 };
 
+const ICON_DEFS = {
+  search: [
+    ['circle', { cx: 11, cy: 11, r: 7 }],
+    ['path', { d: 'm20 20-3.8-3.8' }],
+  ],
+  sparkles: [
+    ['path', { d: 'm12 3-1.8 4.6L5.5 9.5l4.7 1.9L12 16l1.8-4.6 4.7-1.9-4.7-1.9Z' }],
+    ['path', { d: 'M5 18v3' }],
+    ['path', { d: 'M3.5 19.5h3' }],
+  ],
+  scan: [
+    ['path', { d: 'M4 8V6a2 2 0 0 1 2-2h2' }],
+    ['path', { d: 'M16 4h2a2 2 0 0 1 2 2v2' }],
+    ['path', { d: 'M4 16v2a2 2 0 0 0 2 2h2' }],
+    ['path', { d: 'M16 20h2a2 2 0 0 0 2-2v-2' }],
+    ['path', { d: 'M7 12h10' }],
+  ],
+  cards: [
+    ['rect', { x: 4, y: 6, width: 13, height: 14, rx: 2 }],
+    ['path', { d: 'M9 4h9a2 2 0 0 1 2 2v11' }],
+  ],
+  plus: [
+    ['path', { d: 'M12 5v14' }],
+    ['path', { d: 'M5 12h14' }],
+  ],
+  settings: [
+    ['circle', { cx: 12, cy: 12, r: 3 }],
+    ['path', { d: 'M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1A1.6 1.6 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z' }],
+  ],
+  download: [
+    ['path', { d: 'M12 4v11' }],
+    ['path', { d: 'm7 11 5 5 5-5' }],
+    ['path', { d: 'M5 20h14' }],
+  ],
+  arrowRight: [
+    ['path', { d: 'M5 12h14' }],
+    ['path', { d: 'm13 6 6 6-6 6' }],
+  ],
+  check: [
+    ['path', { d: 'm5 12.5 4.2 4.2L19 7' }],
+  ],
+  close: [
+    ['path', { d: 'M6 6l12 12' }],
+    ['path', { d: 'M18 6 6 18' }],
+  ],
+  ocr: [
+    ['rect', { x: 3, y: 5, width: 18, height: 14, rx: 2 }],
+    ['path', { d: 'M7 10h10' }],
+    ['path', { d: 'M7 14h6' }],
+  ],
+  edit: [
+    ['path', { d: 'M12 20h9' }],
+    ['path', { d: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z' }],
+  ],
+  trash: [
+    ['path', { d: 'M3 6h18' }],
+    ['path', { d: 'M8 6V4h8v2' }],
+    ['path', { d: 'M6 6l1 14h10l1-14' }],
+  ],
+  book: [
+    ['path', { d: 'M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z' }],
+    ['path', { d: 'M4 5.5v16' }],
+  ],
+};
+
+function icon(name, size = 14) {
+  const shapes = ICON_DEFS[name];
+  if (!shapes || typeof document.createElementNS !== 'function') {
+    return h('span', { className: 'ui-icon', 'aria-hidden': 'true' });
+  }
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('class', 'ui-icon');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.85');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [shapeTag, attrs] of shapes) {
+    const child = document.createElementNS(svgNS, shapeTag);
+    for (const [k, v] of Object.entries(attrs)) {
+      child.setAttribute(k, String(v));
+    }
+    svg.appendChild(child);
+  }
+  return svg;
+}
+
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, val] of Object.entries(attrs || {})) {
@@ -193,31 +285,10 @@ export function mountAppView(rootEl, controller) {
   }
 
   function renderHeader(state) {
-    const courses = state.courses || [];
     const liveOnline = Boolean(state.live?.engineOnline);
     const liveLabel = liveOnline
       ? `直播在线 (${state.live.activeSessions || 0})`
       : '引擎离线';
-
-    const courseSelect = h(
-      'select',
-      {
-        className: 'course-select mobile-course-select',
-        'aria-label': '切换当前课程',
-        onchange: (e) => {
-          if (e.target.value) void controller.selectCourse(e.target.value);
-        },
-      },
-      courses.length === 0
-        ? h('option', { value: '' }, '暂无课程')
-        : courses.map((c) =>
-            h(
-              'option',
-              { value: c.id, selected: c.id === state.activeCourseId },
-              `${c.title || c.id} (${c.cueCount ?? 0})`,
-            ),
-          ),
-    );
 
     return h(
       'header',
@@ -226,8 +297,8 @@ export function mountAppView(rootEl, controller) {
         'div',
         { className: 'brand-group' },
         h('span', { className: 'brand-mark', 'aria-hidden': 'true' }, 'LD'),
-        h('strong', { style: 'font-size:13.5px;white-space:nowrap' }, 'LiveDub'),
-        courseSelect,
+        h('strong', { className: 'brand-title' }, 'LiveDub'),
+        h('span', { className: 'brand-chip' }, 'MCP'),
       ),
       h(
         'div',
@@ -239,21 +310,24 @@ export function mountAppView(rootEl, controller) {
             className: 'status-pill',
             dataset: { tone: liveOnline ? 'ok' : 'idle' },
             'aria-label': `实时同传状态：${liveLabel}`,
+            title: liveLabel,
             onclick: () => controller.setTab('live'),
           },
           h('span', { className: 'status-dot', 'aria-hidden': 'true' }),
-          h('span', {}, liveLabel),
+          h('span', { className: 'status-label' }, liveLabel),
         ),
         h(
           'button',
           {
             type: 'button',
+            id: 'open-library-search-btn',
             className: 'btn btn-soft',
             'aria-label': '跨库搜索',
             title: '跨库搜索 (⌘/Ctrl+Shift+F)',
             onclick: () => openSearchModal(),
           },
-          '🔍 搜索',
+          icon('search', 14),
+          h('span', {}, '搜索'),
         ),
         h(
           'button',
@@ -266,7 +340,8 @@ export function mountAppView(rootEl, controller) {
                 modals: { ...prev.modals, importOpen: true },
               })),
           },
-          '+ 导入课程',
+          icon('plus', 14),
+          h('span', {}, '导入课程'),
         ),
         h(
           'button',
@@ -281,8 +356,36 @@ export function mountAppView(rootEl, controller) {
                 modals: { ...prev.modals, settingsOpen: true },
               })),
           },
-          '⚙',
+          icon('settings', 15),
         ),
+      ),
+    );
+  }
+
+  function renderMobileCourseBar(state) {
+    const courses = state.courses || [];
+    return h(
+      'div',
+      { className: 'mobile-course-bar' },
+      h('span', { className: 'mobile-course-icon', 'aria-hidden': 'true' }, icon('book', 14)),
+      h(
+        'select',
+        {
+          className: 'course-select mobile-course-select',
+          'aria-label': '切换当前课程',
+          onchange: (e) => {
+            if (e.target.value) void controller.selectCourse(e.target.value);
+          },
+        },
+        courses.length === 0
+          ? h('option', { value: '' }, '暂无课程')
+          : courses.map((c) =>
+              h(
+                'option',
+                { value: c.id, selected: c.id === state.activeCourseId },
+                `${c.title || c.id} (${c.cueCount ?? 0} 句)`,
+              ),
+            ),
       ),
     );
   }
@@ -536,7 +639,8 @@ export function mountAppView(rootEl, controller) {
                     controller.setState((prev) => ({ ...prev }));
                   },
                 },
-                '重命名',
+                icon('edit', 13),
+                h('span', {}, '重命名'),
               ),
               isConfirmingDelete
                 ? [
@@ -576,7 +680,8 @@ export function mountAppView(rootEl, controller) {
                         controller.setState((prev) => ({ ...prev }));
                       },
                     },
-                    '删除课程',
+                    icon('trash', 13),
+                    h('span', {}, '删除课程'),
                   ),
             )
           : null,
@@ -646,7 +751,7 @@ export function mountAppView(rootEl, controller) {
                   title: isDone ? '已完成（点击取消）' : '标记为已完成',
                   onclick: () => void controller.toggleChapterCompleted(ch.id),
                 },
-                '✓',
+                icon('check', 12),
               ),
             );
           }),
@@ -675,7 +780,7 @@ export function mountAppView(rootEl, controller) {
           drafts.cueQuery = e.target.value;
         },
       }),
-      h('button', { type: 'submit', className: 'btn btn-soft' }, '搜索'),
+      h('button', { type: 'submit', className: 'btn btn-soft' }, icon('search', 13), h('span', {}, '搜索')),
       state.cuesPage.query
         ? h(
             'button',
@@ -738,7 +843,14 @@ export function mountAppView(rootEl, controller) {
                 ),
                 cue.dst ? h('div', { className: 'cue-dst' }, cue.dst) : null,
                 cue.src ? h('div', { className: 'cue-src' }, cue.src) : null,
-                cue.ocr ? h('div', { className: 'cue-ocr' }, `OCR: ${cue.ocr}`) : null,
+                cue.ocr
+                  ? h(
+                      'div',
+                      { className: 'cue-ocr' },
+                      h('span', { className: 'cue-ocr-badge' }, icon('ocr', 12), h('span', {}, 'OCR')),
+                      h('span', { className: 'cue-ocr-text' }, cue.ocr),
+                    )
+                  : null,
               ),
             );
           }),
@@ -1021,7 +1133,8 @@ export function mountAppView(rootEl, controller) {
             className: 'btn btn-soft',
             onclick: () => void controller.scanCausalCandidates(),
           },
-          '🔍 扫描规则候选',
+          icon('scan', 14),
+          h('span', {}, '扫描规则候选'),
         ),
         h(
           'button',
@@ -1031,7 +1144,8 @@ export function mountAppView(rootEl, controller) {
             className: 'btn btn-primary',
             onclick: () => void controller.sendCausalExtractPrompt(),
           },
-          '✨ 让 Agent 提炼因果链',
+          icon('sparkles', 14),
+          h('span', {}, '让 Agent 提炼因果链'),
         ),
       ),
       h(
@@ -1042,7 +1156,8 @@ export function mountAppView(rootEl, controller) {
           className: 'btn btn-soft',
           onclick: () => void controller.exportCausalMermaid(),
         },
-        '导出 Mermaid (.md)',
+        icon('download', 14),
+        h('span', {}, '导出 Mermaid (.md)'),
       ),
     );
 
@@ -1083,21 +1198,21 @@ export function mountAppView(rootEl, controller) {
           filtered.map((link) =>
             h(
               'article',
-              { className: 'causal-card' },
+              { className: 'causal-card', dataset: { relation: link.relation || 'motivates' } },
               h(
                 'div',
                 { className: 'causal-card-head' },
                 h(
                   'div',
                   { className: 'toolbar-row' },
-                  h('span', { className: 'tag-pill' }, link.relationLabel || link.relation),
+                  h('span', { className: 'causal-relation-pill' }, link.relationLabel || link.relation),
                   h(
                     'span',
                     { className: link.verified !== false ? 'causal-badge ok' : 'causal-badge warn' },
-                    link.verified !== false ? '✓ 原句已核验' : '⚠ 待核验',
+                    link.verified !== false ? [icon('check', 11), h('span', {}, '原句已核验')] : '待核验',
                   ),
                   link.crossChapter ? h('span', { className: 'causal-badge cross' }, '跨章节') : null,
-                  link.evidence ? h('span', { className: 'mono', style: 'font-size:11.5px;color:var(--text-2)' }, link.evidence) : null,
+                  link.evidence ? h('span', { className: 'mono causal-evidence' }, link.evidence) : null,
                 ),
                 h(
                   'div',
@@ -1106,21 +1221,23 @@ export function mountAppView(rootEl, controller) {
                     'button',
                     {
                       type: 'button',
-                      className: 'btn btn-soft',
+                      className: 'btn btn-soft btn-compact',
                       title: '将该因果链转为 Leitner 理解问答闪卡',
                       onclick: () => void controller.causalToFlashcard(link.id),
                     },
-                    '🃏 转深度闪卡',
+                    icon('cards', 13),
+                    h('span', {}, '转深度闪卡'),
                   ),
                   h(
                     'button',
                     {
                       type: 'button',
-                      className: 'btn btn-ghost',
+                      className: 'btn btn-ghost btn-compact',
                       style: 'color:var(--err)',
                       onclick: () => void controller.deleteCausalLink(link.id),
                     },
-                    '删除',
+                    icon('trash', 13),
+                    h('span', {}, '删除'),
                   ),
                 ),
               ),
@@ -1135,11 +1252,27 @@ export function mountAppView(rootEl, controller) {
                     title: '跳转到前因字幕',
                     onclick: () => void controller.jumpToCueTimestamp(link.cause?.tMs ?? 0),
                   },
-                  h('span', { className: 'mono causal-role' }, `因 ${formatTimeMs(link.cause?.tMs ?? 0)}`),
-                  h('strong', { style: 'color:var(--text-strong)' }, link.cause?.label || ''),
+                  h(
+                    'div',
+                    { className: 'causal-node-head' },
+                    h('span', { className: 'causal-role' }, '前因'),
+                    h('span', { className: 'mono causal-node-time' }, formatTimeMs(link.cause?.tMs ?? 0)),
+                  ),
+                  h('strong', { className: 'causal-node-label' }, link.cause?.label || ''),
                   h('span', { className: 'causal-quote' }, link.cause?.quote || ''),
                 ),
-                h('div', { className: 'causal-arrow', 'aria-hidden': 'true' }, `── ${link.relationLabel || link.relation} ──▶`),
+                h(
+                  'div',
+                  { className: 'causal-connector', 'aria-hidden': 'true' },
+                  h('span', { className: 'causal-connector-line' }),
+                  h(
+                    'span',
+                    { className: 'causal-connector-pill' },
+                    h('span', {}, link.relationLabel || link.relation),
+                    icon('arrowRight', 12),
+                  ),
+                  h('span', { className: 'causal-connector-line' }),
+                ),
                 h(
                   'button',
                   {
@@ -1148,8 +1281,13 @@ export function mountAppView(rootEl, controller) {
                     title: '跳转到后果字幕',
                     onclick: () => void controller.jumpToCueTimestamp(link.effect?.tMs ?? 0),
                   },
-                  h('span', { className: 'mono causal-role' }, `果 ${formatTimeMs(link.effect?.tMs ?? 0)}`),
-                  h('strong', { style: 'color:var(--text-strong)' }, link.effect?.label || ''),
+                  h(
+                    'div',
+                    { className: 'causal-node-head' },
+                    h('span', { className: 'causal-role' }, '后果'),
+                    h('span', { className: 'mono causal-node-time' }, formatTimeMs(link.effect?.tMs ?? 0)),
+                  ),
+                  h('strong', { className: 'causal-node-label' }, link.effect?.label || ''),
                   h('span', { className: 'causal-quote' }, link.effect?.quote || ''),
                 ),
               ),
@@ -1176,21 +1314,25 @@ export function mountAppView(rootEl, controller) {
             candidates.map((cand) =>
               h(
                 'div',
-                { className: 'causal-cand-row' },
+                { className: 'causal-cand-row', dataset: { relation: cand.relation || 'motivates' } },
                 h(
                   'div',
                   { style: 'min-width:0;flex:1' },
                   h(
                     'div',
                     { className: 'toolbar-row' },
-                    h('span', { className: 'tag-pill' }, cand.relationLabel || cand.relation),
+                    h('span', { className: 'causal-relation-pill' }, cand.relationLabel || cand.relation),
                     cand.crossChapter ? h('span', { className: 'causal-badge cross' }, '跨章节') : null,
-                    cand.evidence ? h('span', { className: 'mono', style: 'font-size:11.5px;color:var(--text-2)' }, cand.evidence) : null,
+                    cand.evidence ? h('span', { className: 'mono causal-evidence' }, cand.evidence) : null,
                   ),
                   h(
                     'div',
-                    { style: 'font-size:12.5px;color:var(--text-strong);margin-top:4px' },
-                    `[${formatTimeMs(cand.cause?.tMs ?? 0)}] ${cand.cause?.label}  ──▶  [${formatTimeMs(cand.effect?.tMs ?? 0)}] ${cand.effect?.label}`,
+                    { style: 'font-size:12.5px;color:var(--text-strong);margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;gap:6px' },
+                    h('span', { className: 'mono causal-node-time' }, formatTimeMs(cand.cause?.tMs ?? 0)),
+                    h('span', {}, cand.cause?.label || ''),
+                    icon('arrowRight', 12),
+                    h('span', { className: 'mono causal-node-time' }, formatTimeMs(cand.effect?.tMs ?? 0)),
+                    h('span', {}, cand.effect?.label || ''),
                   ),
                   cand.explanation ? h('div', { style: 'font-size:11.5px;color:var(--text-2);margin-top:2px' }, cand.explanation) : null,
                 ),
@@ -1198,10 +1340,11 @@ export function mountAppView(rootEl, controller) {
                   'button',
                   {
                     type: 'button',
-                    className: 'btn btn-primary',
+                    className: 'btn btn-primary btn-compact',
                     onclick: () => void controller.acceptCausalCandidate(cand),
                   },
-                  '✓ 采纳入库',
+                  icon('check', 13),
+                  h('span', {}, '采纳入库'),
                 ),
               ),
             ),
@@ -1236,18 +1379,26 @@ export function mountAppView(rootEl, controller) {
           id: 'export-anki-tsv-btn',
           onclick: () => void controller.exportAnkiTsv(),
         },
-        '导出 Anki (TSV)',
+        icon('download', 14),
+        h('span', {}, '导出 Anki (TSV)'),
       ),
     );
 
     const summaryBar = h(
       'div',
-      { className: 'surface-notice tabular' },
+      { className: 'surface-notice tabular flashcard-summary-bar' },
       h('span', {}, `总闪卡 ${cards.length} 张 · 待复习 ${dueCards.length} 张`),
       h(
-        'span',
-        { className: 'mono' },
-        [1, 2, 3, 4, 5].map((b) => `B${b}:${state.flashcardsSummary?.boxCounts?.[b] ?? 0}`).join(' '),
+        'div',
+        { className: 'leitner-boxes' },
+        [1, 2, 3, 4, 5].map((b) => {
+          const count = state.flashcardsSummary?.boxCounts?.[b] ?? 0;
+          return h(
+            'span',
+            { className: 'leitner-box-pill mono', dataset: { filled: count > 0 ? 'true' : 'false' } },
+            `B${b}:${count}`,
+          );
+        }),
       ),
     );
 
@@ -1272,9 +1423,13 @@ export function mountAppView(rootEl, controller) {
                 )
               : null,
           ),
+          h('div', { className: 'flashcard-eyebrow' }, '主动回忆'),
           h('div', { className: 'flashcard-front' }, activeCard.front),
           isFlipped
-            ? h('div', { className: 'flashcard-back' }, activeCard.back)
+            ? [
+                h('div', { className: 'flashcard-eyebrow' }, '解析与原句证据'),
+                h('div', { className: 'flashcard-back' }, activeCard.back),
+              ]
             : null,
           h(
             'div',
@@ -1288,7 +1443,8 @@ export function mountAppView(rootEl, controller) {
                     className: 'btn btn-primary',
                     onclick: () => controller.setState((prev) => ({ ...prev, flippedCardId: activeCard.id })),
                   },
-                  '显示答案 (空格 / Enter)',
+                  h('span', {}, '显示答案'),
+                  h('kbd', { className: 'kbd' }, 'Space'),
                 )
               : [
                   h(
@@ -1298,7 +1454,8 @@ export function mountAppView(rootEl, controller) {
                       className: 'btn btn-danger',
                       onclick: () => void controller.reviewCard(activeCard.id, 'again'),
                     },
-                    '重来 10m (1)',
+                    h('span', {}, '重来 10m'),
+                    h('kbd', { className: 'kbd' }, '1'),
                   ),
                   h(
                     'button',
@@ -1307,7 +1464,8 @@ export function mountAppView(rootEl, controller) {
                       className: 'btn btn-soft',
                       onclick: () => void controller.reviewCard(activeCard.id, 'good'),
                     },
-                    '记住 Good (2)',
+                    h('span', {}, '记住 Good'),
+                    h('kbd', { className: 'kbd' }, '2'),
                   ),
                   h(
                     'button',
@@ -1316,7 +1474,8 @@ export function mountAppView(rootEl, controller) {
                       className: 'btn btn-primary',
                       onclick: () => void controller.reviewCard(activeCard.id, 'easy'),
                     },
-                    '简单 Easy (3)',
+                    h('span', {}, '简单 Easy'),
+                    h('kbd', { className: 'kbd' }, '3'),
                   ),
                 ],
           ),
@@ -1669,7 +1828,14 @@ export function mountAppView(rootEl, controller) {
               ),
               item.dst ? h('div', { className: 'cue-dst' }, item.dst) : null,
               item.src ? h('div', { className: 'cue-src' }, item.src) : null,
-              item.ocr ? h('div', { className: 'cue-ocr' }, `OCR: ${item.ocr}`) : null,
+              item.ocr
+                ? h(
+                    'div',
+                    { className: 'cue-ocr' },
+                    h('span', { className: 'cue-ocr-badge' }, icon('ocr', 12), h('span', {}, 'OCR')),
+                    h('span', { className: 'cue-ocr-text' }, item.ocr),
+                  )
+                : null,
             ),
           ),
         );
@@ -1717,13 +1883,20 @@ export function mountAppView(rootEl, controller) {
         ? h(
             'div',
             { className: 'toolbar-row' },
-            h('span', { className: 'tabular', style: 'font-size:12px;color:var(--text-2)' }, `已选 ${selectedCount} 条字幕`),
+            h(
+              'span',
+              {
+                className: 'selection-pill tabular',
+                dataset: { active: selectedCount > 0 ? 'true' : 'false' },
+              },
+              `已选 ${selectedCount} 条字幕`,
+            ),
             selectedCount > 0
               ? h(
                   'button',
                   {
                     type: 'button',
-                    className: 'btn btn-ghost',
+                    className: 'btn btn-ghost btn-compact',
                     onclick: () => void controller.clearSelection(),
                   },
                   '清除选中',
@@ -1798,7 +1971,7 @@ export function mountAppView(rootEl, controller) {
           'div',
           { className: 'modal-header' },
           h('h2', { id: 'import-modal-title', className: 'modal-title' }, '导入课程'),
-          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, '✕'),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, icon('close', 14)),
         ),
         h(
           'label',
@@ -1921,7 +2094,7 @@ export function mountAppView(rootEl, controller) {
           'div',
           { className: 'modal-header' },
           h('h2', { id: 'settings-modal-title', className: 'modal-title' }, 'LiveDub 设置'),
-          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, '✕'),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, icon('close', 14)),
         ),
         h(
           'div',
@@ -2034,7 +2207,7 @@ export function mountAppView(rootEl, controller) {
           'div',
           { className: 'modal-header' },
           h('h2', { id: 'search-modal-title', className: 'modal-title' }, '跨库搜索 (⌘/Ctrl+Shift+F)'),
-          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, '✕'),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, icon('close', 14)),
         ),
         h(
           'form',
@@ -2112,7 +2285,7 @@ export function mountAppView(rootEl, controller) {
                   h(
                     'div',
                     { className: 'search-hit-meta' },
-                    h('span', { className: 'tag-pill' }, typeLabel[hit.type] || hit.type),
+                    h('span', { className: 'tag-pill search-type-pill', dataset: { type: hit.type || 'cue' } }, typeLabel[hit.type] || hit.type),
                     h('span', { style: 'font-weight:600;color:var(--text-strong)' }, hit.courseTitle || hit.courseId || '全局术语表'),
                     typeof hit.tMs === 'number' ? h('span', { className: 'mono' }, formatTimeMs(hit.tMs)) : null,
                     hit.matchField ? h('span', { className: 'mono' }, hit.matchField) : null,
@@ -2143,16 +2316,16 @@ export function mountAppView(rootEl, controller) {
             h('div', { className: 'toast-title' }, t.title),
             t.detail ? h('div', { className: 'toast-detail' }, t.detail) : null,
           ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-ghost btn-icon',
-              'aria-label': '关闭提示',
-              onclick: () => controller.dismissToast(t.id),
-            },
-            '✕',
-          ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-icon',
+                'aria-label': '关闭提示',
+                onclick: () => controller.dismissToast(t.id),
+              },
+              icon('close', 14),
+            ),
         ),
       ),
     );
@@ -2177,6 +2350,7 @@ export function mountAppView(rootEl, controller) {
       'div',
       { className: 'app-shell' },
       renderHeader(state),
+      renderMobileCourseBar(state),
       h(
         'div',
         { className: 'workspace-grid' },

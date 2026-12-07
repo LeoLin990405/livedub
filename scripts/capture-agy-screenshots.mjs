@@ -606,6 +606,8 @@ async function main() {
           await new Promise(r => setTimeout(r, 250));
           doc.getElementById('scan-causal-candidates-btn')?.click();
           await new Promise(r => setTimeout(r, 350));
+          doc.querySelectorAll('.toast button').forEach((b) => b.click());
+          await new Promise(r => setTimeout(r, 80));
         })()`,
       },
     );
@@ -640,7 +642,8 @@ async function main() {
         outPath: path.join(ASSETS_DIR, 'agy-search-modal-dark.png'),
         afterLoadJs: `(async () => {
           const doc = document.getElementById('mcp-frame').contentDocument;
-          const openBtn = Array.from(doc.querySelectorAll('button')).find((b) => b.textContent.includes('搜索'));
+          const openBtn = doc.getElementById('open-library-search-btn')
+            || Array.from(doc.querySelectorAll('button')).find((b) => b.textContent.includes('搜索'));
           if (openBtn) openBtn.click();
           await new Promise(r => setTimeout(r, 150));
           const input = doc.getElementById('library-search-input');

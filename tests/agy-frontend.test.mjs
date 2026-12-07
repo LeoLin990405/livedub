@@ -1065,6 +1065,9 @@ test('AF-06: built study.html boots cleanly in node:vm, renders #app, and sends 
     createElement(tag) {
       return createMockNode(1, tag);
     },
+    createElementNS(_ns, tag) {
+      return createMockNode(1, tag);
+    },
     createTextNode(text) {
       const txt = createMockNode(3);
       txt.textContent = String(text);
