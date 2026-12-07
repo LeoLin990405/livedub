@@ -333,7 +333,7 @@ export function mountAppView(rootEl, controller) {
           'button',
           {
             type: 'button',
-            className: 'btn btn-primary',
+            className: 'btn btn-soft',
             onclick: () =>
               controller.setState((prev) => ({
                 ...prev,
@@ -438,7 +438,7 @@ export function mountAppView(rootEl, controller) {
                   h('span', {}, c.sourceType || 'manual'),
                   h('span', {}, `${c.cueCount ?? 0} 句`),
                   h('span', {}, `${c.noteCount ?? 0} 笔记`),
-                  c.dueCardCount ? h('span', { style: 'color:var(--accent)' }, `${c.dueCardCount} 待复习`) : null,
+                  c.dueCardCount ? h('span', { className: 'due-hint' }, `${c.dueCardCount} 待复习`) : null,
                 ),
               ),
             ),
@@ -830,17 +830,20 @@ export function mountAppView(rootEl, controller) {
                 }),
               ),
               h(
+                'span',
+                {
+                  className: 'cue-time mono',
+                  title: cue.id ? `${formatTimeMs(cue.t0Ms)} - ${formatTimeMs(cue.t1Ms)} (${cue.id})` : `${formatTimeMs(cue.t0Ms)} - ${formatTimeMs(cue.t1Ms)}`,
+                  onclick: () => void controller.toggleCue(cue.id),
+                },
+                formatTimeMs(cue.t0Ms),
+              ),
+              h(
                 'div',
                 {
                   className: 'cue-body',
                   onclick: () => void controller.toggleCue(cue.id),
                 },
-                h(
-                  'div',
-                  { className: 'cue-meta mono' },
-                  h('span', {}, `${formatTimeMs(cue.t0Ms)} - ${formatTimeMs(cue.t1Ms)}`),
-                  cue.id ? h('span', {}, `#${cue.id}`) : null,
-                ),
                 cue.dst ? h('div', { className: 'cue-dst' }, cue.dst) : null,
                 cue.src ? h('div', { className: 'cue-src' }, cue.src) : null,
                 cue.ocr
@@ -1205,7 +1208,12 @@ export function mountAppView(rootEl, controller) {
                 h(
                   'div',
                   { className: 'toolbar-row' },
-                  h('span', { className: 'causal-relation-pill' }, link.relationLabel || link.relation),
+                  h(
+                    'span',
+                    { className: 'causal-relation-pill' },
+                    h('span', { className: 'rel-dot', 'aria-hidden': 'true' }),
+                    h('span', {}, link.relationLabel || link.relation),
+                  ),
                   h(
                     'span',
                     { className: link.verified !== false ? 'causal-badge ok' : 'causal-badge warn' },
@@ -1267,8 +1275,7 @@ export function mountAppView(rootEl, controller) {
                   h('span', { className: 'causal-connector-line' }),
                   h(
                     'span',
-                    { className: 'causal-connector-pill' },
-                    h('span', {}, link.relationLabel || link.relation),
+                    { className: 'causal-connector-dot' },
                     icon('arrowRight', 12),
                   ),
                   h('span', { className: 'causal-connector-line' }),
@@ -1321,7 +1328,12 @@ export function mountAppView(rootEl, controller) {
                   h(
                     'div',
                     { className: 'toolbar-row' },
-                    h('span', { className: 'causal-relation-pill' }, cand.relationLabel || cand.relation),
+                    h(
+                      'span',
+                      { className: 'causal-relation-pill' },
+                      h('span', { className: 'rel-dot', 'aria-hidden': 'true' }),
+                      h('span', {}, cand.relationLabel || cand.relation),
+                    ),
                     cand.crossChapter ? h('span', { className: 'causal-badge cross' }, '跨章节') : null,
                     cand.evidence ? h('span', { className: 'mono causal-evidence' }, cand.evidence) : null,
                   ),
@@ -1363,13 +1375,25 @@ export function mountAppView(rootEl, controller) {
     const activeCard = dueCards[0] || null;
     const isFlipped = activeCard && state.flippedCardId === activeCard.id;
 
-    const actionsRow = h(
+    const summaryBar = h(
       'div',
-      { className: 'toolbar-row', style: 'justify-content:space-between' },
+      { className: 'flashcard-header-bar tabular' },
       h(
-        'span',
-        { className: 'tabular', style: 'font-size:12px;color:var(--text-2)' },
-        `Leitner 5 盒间隔复习 · 待复习 ${dueCards.length} / 共 ${cards.length} 张`,
+        'div',
+        { className: 'toolbar-row' },
+        h('span', { style: 'font-size:12.5px;color:var(--text-2)' }, `Leitner 间隔复习 · 待复习 ${dueCards.length} / 共 ${cards.length} 张`),
+        h(
+          'div',
+          { className: 'leitner-boxes' },
+          [1, 2, 3, 4, 5].map((b) => {
+            const count = state.flashcardsSummary?.boxCounts?.[b] ?? 0;
+            return h(
+              'span',
+              { className: 'leitner-box-pill mono', dataset: { filled: count > 0 ? 'true' : 'false' } },
+              `B${b}:${count}`,
+            );
+          }),
+        ),
       ),
       h(
         'button',
@@ -1381,24 +1405,6 @@ export function mountAppView(rootEl, controller) {
         },
         icon('download', 14),
         h('span', {}, '导出 Anki (TSV)'),
-      ),
-    );
-
-    const summaryBar = h(
-      'div',
-      { className: 'surface-notice tabular flashcard-summary-bar' },
-      h('span', {}, `总闪卡 ${cards.length} 张 · 待复习 ${dueCards.length} 张`),
-      h(
-        'div',
-        { className: 'leitner-boxes' },
-        [1, 2, 3, 4, 5].map((b) => {
-          const count = state.flashcardsSummary?.boxCounts?.[b] ?? 0;
-          return h(
-            'span',
-            { className: 'leitner-box-pill mono', dataset: { filled: count > 0 ? 'true' : 'false' } },
-            `B${b}:${count}`,
-          );
-        }),
       ),
     );
 
@@ -1565,7 +1571,7 @@ export function mountAppView(rootEl, controller) {
         )
       : null;
 
-    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, actionsRow, summaryBar, reviewStage, createForm, list);
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, summaryBar, reviewStage, createForm, list);
   }
 
   function renderGlossaryTab(state) {
@@ -2205,69 +2211,73 @@ export function mountAppView(rootEl, controller) {
         },
         h(
           'div',
-          { className: 'modal-header' },
+          { className: 'modal-header search-modal-head' },
           h('h2', { id: 'search-modal-title', className: 'modal-title' }, '跨库搜索 (⌘/Ctrl+Shift+F)'),
           h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, icon('close', 14)),
         ),
         h(
-          'form',
-          {
-            className: 'toolbar-row',
-            onsubmit: (e) => {
-              e.preventDefault();
-              void controller.searchLibrary(drafts.libraryQuery, search.scope || 'all');
-            },
-          },
-          h('input', {
-            type: 'search',
-            id: 'library-search-input',
-            className: 'input search-input',
-            placeholder: '搜索全部课程字幕、笔记、闪卡与术语...',
-            'aria-label': '跨库搜索关键词',
-            value: drafts.libraryQuery,
-            oninput: (e) => { drafts.libraryQuery = e.target.value; },
-          }),
-          h('button', { type: 'submit', className: 'btn btn-primary', disabled: Boolean(search.loading) }, search.loading ? '搜索中...' : '搜索'),
-        ),
-        h(
           'div',
-          { className: 'toolbar-row', role: 'group', 'aria-label': '搜索范围' },
-          scopes.map((sc) =>
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'chip',
-                dataset: { active: (search.scope || 'all') === sc.id ? 'true' : 'false' },
-                onclick: () => {
-                  if (drafts.libraryQuery.trim()) {
-                    void controller.searchLibrary(drafts.libraryQuery, sc.id);
-                  } else {
-                    controller.setState((prev) => ({
-                      ...prev,
-                      librarySearch: { ...prev.librarySearch, scope: sc.id },
-                    }));
-                  }
-                },
+          { className: 'search-modal-controls' },
+          h(
+            'form',
+            {
+              className: 'toolbar-row',
+              onsubmit: (e) => {
+                e.preventDefault();
+                void controller.searchLibrary(drafts.libraryQuery, search.scope || 'all');
               },
-              sc.label,
+            },
+            h('input', {
+              type: 'search',
+              id: 'library-search-input',
+              className: 'input search-input',
+              placeholder: '搜索全部课程字幕、笔记、闪卡与术语...',
+              'aria-label': '跨库搜索关键词',
+              value: drafts.libraryQuery,
+              oninput: (e) => { drafts.libraryQuery = e.target.value; },
+            }),
+            h('button', { type: 'submit', className: 'btn btn-primary', disabled: Boolean(search.loading) }, search.loading ? '搜索中...' : '搜索'),
+          ),
+          h(
+            'div',
+            { className: 'toolbar-row', role: 'group', 'aria-label': '搜索范围' },
+            scopes.map((sc) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'chip',
+                  dataset: { active: (search.scope || 'all') === sc.id ? 'true' : 'false' },
+                  onclick: () => {
+                    if (drafts.libraryQuery.trim()) {
+                      void controller.searchLibrary(drafts.libraryQuery, sc.id);
+                    } else {
+                      controller.setState((prev) => ({
+                        ...prev,
+                        librarySearch: { ...prev.librarySearch, scope: sc.id },
+                      }));
+                    }
+                  },
+                },
+                sc.label,
+              ),
             ),
           ),
         ),
         search.error
-          ? h('div', { className: 'surface-notice', style: 'color:var(--err)' }, search.error)
+          ? h('div', { className: 'surface-notice', style: 'margin:10px 16px 0;color:var(--err)' }, search.error)
           : null,
         search.query
           ? h(
               'div',
-              { className: 'tabular', style: 'font-size:12px;color:var(--text-2)' },
+              { className: 'search-modal-meta tabular' },
               search.loading
                 ? '正在检索学习库...'
                 : `共找到 ${search.totalHits} 条匹配（显示前 ${search.results.length} 条）`,
             )
           : h(
               'div',
-              { style: 'font-size:12px;color:var(--text-2)' },
+              { className: 'search-modal-meta' },
               '输入关键词后按回车搜索；点击结果可直接切换课程并定位到对应位置。',
             ),
         search.results.length > 0
