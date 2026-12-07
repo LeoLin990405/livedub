@@ -1473,8 +1473,11 @@ function playDubEvent(event, { nowMs }) {
   const buffer = ctx.createBuffer(1, pcm.length, sampleRate);
   const channel = buffer.getChannelData(0);
   for (let i = 0; i < pcm.length; i += 1) channel[i] = pcm[i] / 32768;
+  const rawRate = Number(event.rate);
+  const playbackRate = Number.isFinite(rawRate) && rawRate > 0 ? Math.min(2, Math.max(0.5, rawRate)) : 1;
   const source = ctx.createBufferSource();
   source.buffer = buffer;
+  source.playbackRate.value = playbackRate;
   source.connect(state.capture.dubGain);
   const delaySec = Math.max(0, (Number(event.startMs) - nowMs) / 1000);
   const when = ctx.currentTime + Math.min(delaySec, 30) + 0.02;
@@ -1490,7 +1493,16 @@ function playDubEvent(event, { nowMs }) {
     state.dub.active.delete(source);
     if (state.dub.active.size === 0) duckOriginal(false);
   };
-  logEvent('dub', `播放配音 #${event.seq ?? '?'}（startMs=${event.startMs ?? '?'}，${formatMs(event.durationMs)}）`, 'ok');
+  const rawDurationMs = Number(event.durationMs);
+  const effectiveDurationMs =
+    Number.isFinite(rawDurationMs) && rawDurationMs > 0
+      ? Math.max(1, Math.round(rawDurationMs / playbackRate))
+      : event.durationMs;
+  logEvent(
+    'dub',
+    `播放配音 #${event.seq ?? '?'}（startMs=${event.startMs ?? '?'}，${formatMs(effectiveDurationMs)}${playbackRate !== 1 ? ` @${playbackRate}x` : ''}）`,
+    'ok',
+  );
 }
 
 // -------------------------------------------------------------------- 字幕

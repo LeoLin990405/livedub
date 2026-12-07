@@ -2,10 +2,11 @@
 name: livedub-study
 description: >-
   Guide the user through active bilingual course study using LiveDub MCP tools:
-  importing lectures, opening the study pane, fetching focused bilingual context,
-  running Feynman explanations, managing flashcards and glossary terms, reading
-  course summary/notes resources, exporting Markdown/Obsidian notes, and routing
-  to specialized code-along, recall-review, or live-companion workflows.
+  importing lectures (including live sessions), searching across the study
+  library, opening the study pane, fetching focused bilingual context, running
+  Feynman explanations, managing flashcards and glossary terms, reading course
+  summary/notes/flashcards resources, exporting Markdown/Obsidian notes, and
+  routing to specialized code-along, recall-review, or live-companion workflows.
 ---
 
 # LiveDub 学习工作流（Study Skill）
@@ -19,7 +20,8 @@ description: >-
 | 工具 | 何时调用 | 关键参数 |
 |---|---|---|
 | `open_study_pane` | 打开/刷新侧边研习面板或课程库 | `{ courseId?, tMs?, tab?: "cues"\|"notes"\|"cards"\|"glossary"\|"live" }`（无参 `{}` 打开最近课程或课程库） |
-| `import_course` | 用户给出课程网页 URL、`.srt`/`.vtt`/`.jsonl` 路径或粘贴字幕/文稿 | `{ source, title?, format?, content?, langFrom?, langTo? }` |
+| `import_course` | 用户给出课程网页 URL、`.srt`/`.vtt`/`.jsonl` 路径、粘贴文稿或要求保存当前直播 | `{ source, title?, format?: "auto"\|"url"\|"srt"\|"vtt"\|"jsonl"\|"text"\|"live", content?, lastSec?, langFrom?, langTo? }` |
+| `search_study_library` | 跨课程或单课检索字幕、笔记、术语表与闪卡关键词 | `{ query, scope?: "all"\|"cues"\|"notes"\|"glossary"\|"cards", courseId?, limit?: 20 }` |
 | `get_lecture_context` | 用户询问某段概念、需要原文对照或附带时间点 | `{ courseId, tMs?, windowSec?: 30, cueId? }` |
 | `manage_study_notes` | 总结落盘、检索旧笔记、导出 Markdown 或同步到 Obsidian | `{ action: "list"\|"search"\|"create"\|"update"\|"delete"\|"export_markdown"\|"export_obsidian", courseId?, noteId?, query?, note? }` |
 | `manage_glossary` | 统一双语专业术语译法（全局或课程级） | `{ action: "list"\|"upsert"\|"remove", courseId?, terms?, removeSrc? }` |
@@ -30,6 +32,7 @@ description: >-
 
 - `livedub://course/{courseId}/summary`：获取课程元信息、章节时间轴与笔记/闪卡统计（Markdown）。
 - `livedub://course/{courseId}/notes`：读取该课程已保存的全部笔记汇总（Markdown）。
+- `livedub://course/{courseId}/flashcards`：读取该课程已保存的闪卡组与 Leitner 盒分布统计（Markdown）。
 
 > 注：所有模型工具响应均被严格限制在 `<= 64 KiB`。若返回 `truncated: true`，请缩小 `windowSec`、使用 `livedub://course/{courseId}/summary` 概览章节，或引导用户在侧边面板分页查看完整字幕。
 
@@ -53,7 +56,7 @@ description: >-
 1. 精讲或答疑结束后，可将结构化总结写入课程笔记：
    - `manage_study_notes({ action: "create", courseId, note: { tMs, title, body, quotes, tags, kind: "note" } })`
 2. 对核心概念或高频易错点，可用 `manage_flashcards({ action: "upsert", courseId, card: { front, back, cueId, tMs } })` 沉淀为间隔重复闪卡，后续交给 `livedub-recall-review` 复习。
-3. 需要回顾全课已记内容时，可读取 `livedub://course/{courseId}/notes` 或调用 `manage_study_notes({ action: "search", courseId, query })`。
+3. 需要回顾全课已记内容或跨课程查找旧知识点时，可调用 `search_study_library({ query, scope: "all" })` 检索字幕、笔记、术语与闪卡，或读取 `livedub://course/{courseId}/notes`、`livedub://course/{courseId}/flashcards` 与 `manage_study_notes({ action: "search", courseId, query })`。
 4. 用户要求导出或同步知识库时：
    - 通用本地文件：`manage_study_notes({ action: "export_markdown", courseId })`
    - Obsidian Vault：`manage_study_notes({ action: "export_obsidian", courseId })`（若返回 `OBSIDIAN_NOT_CONFIGURED`，提示用户在面板设置中开启 Obsidian 并填写 vault 绝对路径，如 `~/Obsidian/Courses`）。

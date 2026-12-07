@@ -332,6 +332,134 @@ export function mergeLiveEvents(state, pollResult) {
   };
 }
 
+export function pairLiveEvents(events = []) {
+  if (!Array.isArray(events) || events.length === 0) return [];
+  const ordered = events
+    .filter((ev) => ev && typeof ev === 'object')
+    .map((ev, idx) => ({ ev, idx }))
+    .sort((a, b) => {
+      const sa = Number(a.ev.seq);
+      const sb = Number(b.ev.seq);
+      if (Number.isFinite(sa) && Number.isFinite(sb) && sa !== sb) return sa - sb;
+      return a.idx - b.idx;
+    });
+
+  const byId = new Map();
+  const seqById = new Map();
+  const visuals = [];
+
+  for (const { ev, idx } of ordered) {
+    const type = String(ev.type || '');
+    const payload = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
+    if (type === 'segment') {
+      const id = String(ev.id ?? payload.id ?? `seg-${ev.seq ?? idx}`);
+      const t0Ms = Math.max(0, Math.round(Number(ev.t0Ms ?? payload.t0Ms ?? 0) || 0));
+      const rawT1 = Number(ev.t1Ms ?? payload.t1Ms ?? t0Ms);
+      const t1Ms = Math.max(t0Ms, Math.round(Number.isFinite(rawT1) ? rawT1 : t0Ms));
+      const src = String(ev.text ?? payload.text ?? ev.src ?? '').trim();
+      const ts = Number(ev.ts ?? payload.ts ?? 0) || 0;
+      byId.set(id, { id, t0Ms, t1Ms, src, dst: '', ts });
+      seqById.set(id, Number.isFinite(Number(ev.seq)) ? Number(ev.seq) : idx);
+    } else if (type === 'translation') {
+      const rawFinal = ev.final !== undefined ? ev.final : payload.final;
+      const isFinal = rawFinal === undefined ? true : Boolean(rawFinal);
+      if (!isFinal) continue;
+      const id = String(ev.id ?? payload.id ?? '').trim();
+      if (!id) continue;
+      const dst = String(ev.text ?? payload.text ?? ev.dst ?? '').trim();
+      const ts = Number(ev.ts ?? payload.ts ?? 0) || 0;
+      if (byId.has(id)) {
+        const existing = byId.get(id);
+        existing.dst = dst;
+        if (!existing.ts && ts) existing.ts = ts;
+      } else if (dst) {
+        const t0Ms = Math.max(0, Math.round(Number(ev.t0Ms ?? payload.t0Ms ?? 0) || 0));
+        const t1Ms = Math.max(t0Ms, Math.round(Number(ev.t1Ms ?? payload.t1Ms ?? t0Ms) || 0));
+        byId.set(id, { id, t0Ms, t1Ms, src: '', dst, ts });
+        seqById.set(id, Number.isFinite(Number(ev.seq)) ? Number(ev.seq) : idx);
+      }
+    } else if (type === 'visual-context' || type === 'visual_context') {
+      const text = String(ev.text ?? ev.ocr ?? payload.text ?? payload.ocr ?? '').trim();
+      if (!text) continue;
+      visuals.push({
+        text,
+        ts: Number(ev.ts ?? payload.ts ?? 0) || 0,
+        tMs: Number(ev.tMs ?? payload.tMs ?? NaN),
+        seq: Number.isFinite(Number(ev.seq)) ? Number(ev.seq) : idx,
+      });
+    }
+  }
+
+  const items = Array.from(byId.values());
+  if (visuals.length > 0) {
+    for (const item of items) {
+      let best = null;
+      let bestDist = Infinity;
+      const itemSeq = seqById.get(item.id) ?? 0;
+      for (const v of visuals) {
+        let dist = Infinity;
+        if (item.ts > 0 && v.ts > 0) {
+          dist = Math.abs(v.ts - item.ts);
+          if (dist > 60_000) continue;
+        } else if (Number.isFinite(v.tMs)) {
+          dist = Math.abs(v.tMs - item.t0Ms);
+          if (dist > 60_000) continue;
+        } else {
+          dist = Math.abs(v.seq - itemSeq);
+        }
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = v;
+        }
+      }
+      if (best) {
+        item.ocr = best.text;
+      }
+    }
+  }
+
+  items.sort((a, b) => {
+    if (a.t0Ms !== b.t0Ms) return a.t0Ms - b.t0Ms;
+    return a.ts - b.ts;
+  });
+  return items;
+}
+
+export function resolveFlashcardShortcut(key, { isFlipped = false, hasActiveCard = false, isEditable = false } = {}) {
+  if (isEditable || !hasActiveCard) return null;
+  if (!isFlipped) {
+    if (key === ' ' || key === 'Space' || key === 'Spacebar' || key === 'Enter') {
+      return 'flip';
+    }
+    return null;
+  }
+  if (key === '1') return 'again';
+  if (key === '2') return 'good';
+  if (key === '3') return 'easy';
+  return null;
+}
+
+export function setCourseProgressInState(state, progress, courseId = state.activeCourseId) {
+  if (!courseId || !progress || typeof progress !== 'object') return state;
+  const completedCount = Array.isArray(progress.completedChapterIds) ? progress.completedChapterIds.length : 0;
+  const activeCourse = state.activeCourse && state.activeCourse.id === courseId
+    ? { ...state.activeCourse, progress }
+    : state.activeCourse;
+  const courses = state.courses.map((c) =>
+    c.id === courseId ? { ...c, progress, completedChapterCount: completedCount } : c,
+  );
+  return { ...state, activeCourse, courses };
+}
+
+export function renameCourseInState(state, courseId, title) {
+  if (!courseId || !title) return state;
+  const activeCourse = state.activeCourse && state.activeCourse.id === courseId
+    ? { ...state.activeCourse, title }
+    : state.activeCourse;
+  const courses = state.courses.map((c) => (c.id === courseId ? { ...c, title } : c));
+  return { ...state, activeCourse, courses };
+}
+
 let toastSeq = 0;
 
 export function addToast(state, { title, detail = '', tone = 'info' }) {

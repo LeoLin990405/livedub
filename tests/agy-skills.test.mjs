@@ -27,6 +27,7 @@ const FORBIDDEN_APP_TOOLS = [
   'app_save_settings',
   'app_manage_flashcards',
   'app_poll_live',
+  'app_manage_course',
 ];
 
 const MODEL_VISIBLE_TOOLS = [
@@ -37,6 +38,7 @@ const MODEL_VISIBLE_TOOLS = [
   'manage_glossary',
   'manage_flashcards',
   'get_live_status',
+  'search_study_library',
 ];
 
 function parseFrontmatter(markdown) {
@@ -122,13 +124,18 @@ test('SK-02: skills never instruct hidden app_* tools and only reference model-v
       `skills suite must document model-visible tool ${tool}`,
     );
   }
+  assert.equal(MODEL_VISIBLE_TOOLS.length, 8);
+  assert.equal(FORBIDDEN_APP_TOOLS.length, 8);
   assert.match(allText, /livedub:\/\/course\/\{courseId\}\/summary/);
   assert.match(allText, /livedub:\/\/course\/\{courseId\}\/notes/);
+  assert.match(allText, /livedub:\/\/course\/\{courseId\}\/flashcards/);
 
   const studySkill = fs.readFileSync(path.join(SKILLS_DIR, 'livedub-study', 'SKILL.md'), 'utf8');
   assert.match(studySkill, /\bmanage_flashcards\b/);
+  assert.match(studySkill, /\bsearch_study_library\b/);
   assert.match(studySkill, /livedub:\/\/course\/\{courseId\}\/summary/);
   assert.match(studySkill, /livedub:\/\/course\/\{courseId\}\/notes/);
+  assert.match(studySkill, /livedub:\/\/course\/\{courseId\}\/flashcards/);
   assert.match(studySkill, /livedub-code-along/);
   assert.match(studySkill, /livedub-recall-review/);
   assert.match(studySkill, /livedub-live-companion/);
@@ -144,11 +151,15 @@ test('SK-02: skills never instruct hidden app_* tools and only reference model-v
   assert.match(recallSkill, /action:\s*["']?review["']?/);
   assert.match(recallSkill, /\bmanage_study_notes\b/);
   assert.match(recallSkill, /kind:\s*["']?quiz["']?/);
+  assert.match(recallSkill, /livedub:\/\/course\/\{courseId\}\/flashcards/);
 
   const liveSkill = fs.readFileSync(path.join(SKILLS_DIR, 'livedub-live-companion', 'SKILL.md'), 'utf8');
   assert.match(liveSkill, /\bget_live_status\b/);
   assert.match(liveSkill, /\bmanage_glossary\b/);
   assert.match(liveSkill, /\bmanage_study_notes\b/);
+  assert.match(liveSkill, /\bimport_course\b/);
+  assert.match(liveSkill, /format:\s*["']?live["']?/);
+  assert.match(liveSkill, /source:\s*["']?live["']?/);
 });
 
 test('SK-03: plugin.json exposes skills, mcpServers, and >= 4 suggestedPrompts covering all workflows', () => {

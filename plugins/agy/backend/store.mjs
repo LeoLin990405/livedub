@@ -11,6 +11,38 @@ export const LANG_TAG_RE = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})?$/;
 const OBSIDIAN_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const NOTE_KINDS = new Set(['note', 'outline', 'quick', 'visual', 'quiz']);
 const THEMES = new Set(['auto', 'dark', 'light']);
+const SEARCH_SCOPES = new Set(['all', 'cues', 'notes', 'glossary', 'cards']);
+
+export function normalizeCourseProgress(course) {
+  const chapters = Array.isArray(course?.chapters) ? course.chapters : [];
+  const validIds = new Set(chapters.map((ch) => ch.id));
+  const raw = course?.progress && typeof course.progress === 'object' ? course.progress : null;
+  const completedChapterIds = raw && Array.isArray(raw.completedChapterIds)
+    ? [...new Set(raw.completedChapterIds.filter((id) => typeof id === 'string' && validIds.has(id)))]
+    : [];
+  const lastMs = Number.isInteger(raw?.lastMs) && raw.lastMs >= 0 ? raw.lastMs : 0;
+  const out = { lastMs, completedChapterIds };
+  if (typeof raw?.lastCueId === 'string' && raw.lastCueId) {
+    out.lastCueId = raw.lastCueId;
+  }
+  if (typeof raw?.updatedAt === 'string' && raw.updatedAt) {
+    out.updatedAt = raw.updatedAt;
+  }
+  return out;
+}
+
+function buildSearchSnippet(text, needle, maxLen = 240) {
+  const str = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (str.length <= maxLen) return str;
+  const idx = str.toLowerCase().indexOf(needle);
+  if (idx < 0) return `${str.slice(0, maxLen)}…`;
+  const half = Math.floor((maxLen - needle.length) / 2);
+  const start = Math.max(0, idx - Math.max(20, half));
+  const end = Math.min(str.length, start + maxLen);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < str.length ? '…' : '';
+  return `${prefix}${str.slice(start, end)}${suffix}`;
+}
 
 export function assertSafeId(value, fieldName = 'id') {
   if (typeof value !== 'string' || !value || value === '.' || value === '..' || value.includes('..') || !SAFE_ID_RE.test(value)) {
@@ -385,6 +417,7 @@ export class PluginStore {
       const notesDoc = this.readJson(this.notesPath(id), { notes: [] });
       const cardsDoc = this.readJson(this.flashcardsPath(id), { cards: [] });
       const cardsSummary = summarizeFlashcards(cardsDoc?.cards ?? []);
+      const progress = normalizeCourseProgress(course);
       out.push({
         id: course.id,
         title: course.title,
@@ -396,6 +429,8 @@ export class PluginStore {
         durationMs: course.durationMs ?? 0,
         cueCount: Array.isArray(course.cues) ? course.cues.length : 0,
         chapterCount: Array.isArray(course.chapters) ? course.chapters.length : 0,
+        completedChapterCount: progress.completedChapterIds.length,
+        progress,
         noteCount: Array.isArray(notesDoc?.notes) ? notesDoc.notes.length : 0,
         dueCardCount: cardsSummary.dueCount,
         createdAt: course.createdAt,
@@ -404,6 +439,296 @@ export class PluginStore {
     }
     out.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
     return out;
+  }
+
+  async renameCourse(courseId, rawTitle) {
+    const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    if (!title || title.length > 200) {
+      throw new ToolError('INVALID_INPUT', 'title 必须为 1..200 字符的非空字符串');
+    }
+    const file = this.coursePath(courseId);
+    return this.withFileLock(file, () => {
+      const course = this.getCourse(courseId);
+      const updated = {
+        ...course,
+        title,
+        updatedAt: new Date().toISOString(),
+      };
+      this.atomicWriteJson(file, updated);
+      return { ok: true, action: 'rename', courseId: course.id, title };
+    });
+  }
+
+  async updateChapter(courseId, { chapterId, title, summary }) {
+    assertSafeId(chapterId, 'chapterId');
+    let nextTitle;
+    if (title !== undefined) {
+      if (typeof title !== 'string' || !title.trim() || title.trim().length > 200) {
+        throw new ToolError('INVALID_INPUT', '章节 title 必须为 1..200 字符的非空字符串');
+      }
+      nextTitle = title.trim();
+    }
+    let nextSummary;
+    if (summary !== undefined) {
+      if (typeof summary !== 'string' || summary.length > 2000) {
+        throw new ToolError('INVALID_INPUT', '章节 summary 必须为 <= 2000 字符的字符串');
+      }
+      nextSummary = summary.trim();
+    }
+    const file = this.coursePath(courseId);
+    return this.withFileLock(file, () => {
+      const course = this.getCourse(courseId);
+      const chapters = Array.isArray(course.chapters) ? [...course.chapters] : [];
+      const idx = chapters.findIndex((ch) => ch.id === chapterId);
+      if (idx < 0) {
+        throw new ToolError('INVALID_INPUT', `课程 ${course.id} 中找不到章节：${chapterId}`);
+      }
+      const updatedChapter = {
+        ...chapters[idx],
+        ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+        ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
+      };
+      chapters[idx] = updatedChapter;
+      this.atomicWriteJson(file, {
+        ...course,
+        chapters,
+        updatedAt: new Date().toISOString(),
+      });
+      return { ok: true, action: 'update_chapter', courseId: course.id, chapter: updatedChapter };
+    });
+  }
+
+  async setCourseProgress(courseId, { lastMs, lastCueId, completedChapterIds }) {
+    if (lastMs !== undefined && (!Number.isInteger(lastMs) || lastMs < 0)) {
+      throw new ToolError('INVALID_INPUT', 'lastMs 必须是非负整数');
+    }
+    if (lastCueId !== undefined) {
+      assertSafeId(lastCueId, 'lastCueId');
+    }
+    if (completedChapterIds !== undefined && !Array.isArray(completedChapterIds)) {
+      throw new ToolError('INVALID_INPUT', 'completedChapterIds 必须是数组');
+    }
+    const file = this.coursePath(courseId);
+    return this.withFileLock(file, () => {
+      const course = this.getCourse(courseId);
+      const chapters = Array.isArray(course.chapters) ? course.chapters : [];
+      const validIds = new Set(chapters.map((ch) => ch.id));
+      const prev = normalizeCourseProgress(course);
+
+      let nextCompleted = prev.completedChapterIds;
+      if (completedChapterIds !== undefined) {
+        nextCompleted = [];
+        const seen = new Set();
+        for (const rawId of completedChapterIds) {
+          if (typeof rawId !== 'string') {
+            throw new ToolError('INVALID_INPUT', 'completedChapterIds 项必须是字符串');
+          }
+          if (validIds.has(rawId) && !seen.has(rawId)) {
+            seen.add(rawId);
+            nextCompleted.push(rawId);
+          }
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextLastCueId = lastCueId !== undefined ? lastCueId : prev.lastCueId;
+      const progress = {
+        lastMs: lastMs !== undefined ? lastMs : prev.lastMs,
+        ...(nextLastCueId ? { lastCueId: nextLastCueId } : {}),
+        completedChapterIds: nextCompleted,
+        updatedAt: nowIso,
+      };
+
+      this.atomicWriteJson(file, {
+        ...course,
+        progress,
+        updatedAt: nowIso,
+      });
+      return { ok: true, action: 'set_progress', courseId: course.id, progress };
+    });
+  }
+
+  async deleteCourse(courseId) {
+    this.getCourse(courseId);
+    const files = [this.coursePath(courseId), this.notesPath(courseId), this.flashcardsPath(courseId)];
+    await Promise.all(
+      files.map((filePath) =>
+        this.withFileLock(filePath, () => {
+          try {
+            fs.rmSync(filePath, { force: true });
+          } catch (err) {
+            throw new ToolError('IO_ERROR', `删除文件失败：${err?.message ?? err}`);
+          }
+        }),
+      ),
+    );
+    const glossaryFile = this.glossaryPath();
+    await this.withFileLock(glossaryFile, () => {
+      const doc = this.readGlossaryDoc();
+      if (Object.prototype.hasOwnProperty.call(doc.byCourse, courseId)) {
+        delete doc.byCourse[courseId];
+        doc.updatedAt = new Date().toISOString();
+        this.atomicWriteJson(glossaryFile, doc);
+      }
+    });
+    return { ok: true, action: 'delete', deleted: true, courseId };
+  }
+
+  searchLibrary({ query, scope = 'all', courseId = null, limit = 20 } = {}) {
+    const trimmedQuery = typeof query === 'string' ? query.trim() : '';
+    if (!trimmedQuery || trimmedQuery.length > 200) {
+      throw new ToolError('INVALID_INPUT', 'query 必须为 1..200 字符的非空字符串');
+    }
+    const targetScope = scope ?? 'all';
+    if (!SEARCH_SCOPES.has(targetScope)) {
+      throw new ToolError('INVALID_INPUT', `非法 scope：${String(targetScope)}`);
+    }
+    const maxResults = limit ?? 20;
+    if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 50) {
+      throw new ToolError('INVALID_INPUT', 'limit 必须在 1..50 之间');
+    }
+
+    let targetCourses;
+    if (courseId !== undefined && courseId !== null && courseId !== '') {
+      targetCourses = [this.getCourse(courseId)];
+    } else {
+      targetCourses = this.listCoursesSummary()
+        .map((summary) => this.readJson(this.coursePath(summary.id), null))
+        .filter(Boolean);
+    }
+
+    const needle = trimmedQuery.toLowerCase();
+    const hits = [];
+    const want = (type) => targetScope === 'all' || targetScope === type;
+
+    for (const course of targetCourses) {
+      const cId = course.id;
+      const cTitle = course.title || cId;
+
+      if (want('cues')) {
+        for (const cue of Array.isArray(course.cues) ? course.cues : []) {
+          const fields = [
+            ['src', cue.src],
+            ['dst', cue.dst],
+            ['ocr', cue.ocr],
+          ];
+          const matched = fields.find(([, val]) => typeof val === 'string' && val.toLowerCase().includes(needle));
+          if (matched) {
+            hits.push({
+              type: 'cue',
+              courseId: cId,
+              courseTitle: cTitle,
+              id: cue.id,
+              tMs: cue.t0Ms ?? 0,
+              snippet: buildSearchSnippet(matched[1], needle),
+              matchField: matched[0],
+            });
+          }
+        }
+      }
+
+      if (want('notes')) {
+        for (const note of this.readCourseNotes(cId)) {
+          let matchField = null;
+          let matchText = '';
+          if (typeof note.title === 'string' && note.title.toLowerCase().includes(needle)) {
+            matchField = 'title';
+            matchText = note.title;
+          } else if (typeof note.body === 'string' && note.body.toLowerCase().includes(needle)) {
+            matchField = 'body';
+            matchText = note.body;
+          } else if (Array.isArray(note.tags) && note.tags.some((t) => String(t).toLowerCase().includes(needle))) {
+            matchField = 'tags';
+            matchText = note.tags.join(', ');
+          } else if (Array.isArray(note.quotes)) {
+            const q = note.quotes.find(
+              (item) =>
+                String(item?.src ?? '').toLowerCase().includes(needle) ||
+                String(item?.dst ?? '').toLowerCase().includes(needle),
+            );
+            if (q) {
+              matchField = 'quotes';
+              matchText = String(q.src ?? '').toLowerCase().includes(needle) ? q.src : q.dst;
+            }
+          }
+          if (matchField) {
+            hits.push({
+              type: 'note',
+              courseId: cId,
+              courseTitle: cTitle,
+              id: note.id,
+              tMs: note.tMs ?? 0,
+              ...(note.title ? { title: note.title } : {}),
+              snippet: buildSearchSnippet(matchText, needle),
+              matchField,
+            });
+          }
+        }
+      }
+
+      if (want('cards')) {
+        for (const card of this.readCourseFlashcards(cId)) {
+          let matchField = null;
+          let matchText = '';
+          if (typeof card.front === 'string' && card.front.toLowerCase().includes(needle)) {
+            matchField = 'front';
+            matchText = card.front;
+          } else if (typeof card.back === 'string' && card.back.toLowerCase().includes(needle)) {
+            matchField = 'back';
+            matchText = card.back;
+          }
+          if (matchField) {
+            hits.push({
+              type: 'card',
+              courseId: cId,
+              courseTitle: cTitle,
+              id: card.id,
+              ...(Number.isInteger(card.tMs) ? { tMs: card.tMs } : {}),
+              snippet: buildSearchSnippet(matchText, needle),
+              matchField,
+            });
+          }
+        }
+      }
+    }
+
+    if (want('glossary')) {
+      const glossaryDoc = this.readGlossaryDoc();
+      const matchGlossaryList = (entries, gCourseId, gCourseTitle) => {
+        for (const term of Array.isArray(entries) ? entries : []) {
+          let matchField = null;
+          if (String(term.src ?? '').toLowerCase().includes(needle)) matchField = 'src';
+          else if (String(term.dst ?? '').toLowerCase().includes(needle)) matchField = 'dst';
+          else if (String(term.note ?? '').toLowerCase().includes(needle)) matchField = 'note';
+          if (matchField) {
+            const rawSnippet = `${term.src} = ${term.dst}${term.note ? ` (${term.note})` : ''}`;
+            hits.push({
+              type: 'glossary',
+              courseId: gCourseId,
+              courseTitle: gCourseTitle,
+              snippet: buildSearchSnippet(rawSnippet, needle),
+              matchField,
+            });
+          }
+        }
+      };
+
+      for (const course of targetCourses) {
+        matchGlossaryList(glossaryDoc.byCourse[course.id], course.id, course.title || course.id);
+      }
+      if (!courseId) {
+        matchGlossaryList(glossaryDoc.global, null, '全局术语表');
+      }
+    }
+
+    return {
+      ok: true,
+      query: trimmedQuery,
+      scope: targetScope,
+      totalHits: hits.length,
+      results: hits.slice(0, maxResults),
+      truncated: false,
+    };
   }
 
   // ------------------------------------------------------------------ Notes

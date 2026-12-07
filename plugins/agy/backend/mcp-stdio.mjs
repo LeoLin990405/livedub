@@ -105,7 +105,7 @@ export function enforceCallToolResultCap(result, limitBytes = MODEL_CAP_BYTES) {
       }
     }
 
-    const arrayKeys = ['cues', 'notes', 'items', 'cards', 'recentEvents', 'coursesSummary', 'merged', 'global', 'courseTerms', 'glossaryHits'];
+    const arrayKeys = ['cues', 'notes', 'items', 'cards', 'results', 'recentEvents', 'coursesSummary', 'merged', 'global', 'courseTerms', 'glossaryHits'];
     for (const maxStr of [300, 120]) {
       if (serializedBytes(cloned) <= limitBytes) break;
       for (const key of arrayKeys) {

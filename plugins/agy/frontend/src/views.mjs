@@ -1,4 +1,10 @@
-import { TABS, getDueFlashcards, getSelectedCues } from './state.mjs';
+import {
+  TABS,
+  getDueFlashcards,
+  getSelectedCues,
+  pairLiveEvents,
+  resolveFlashcardShortcut,
+} from './state.mjs';
 import { STUDY_PRESETS, formatTimeMs } from './prompts.mjs';
 
 const TAB_LABELS = {
@@ -53,7 +59,14 @@ function parseMMSS(str) {
 
 export function mountAppView(rootEl, controller) {
   const drafts = {
+    lastCourseId: null,
+    lastSyncedQuery: '',
     cueQuery: '',
+    renamingCourseId: null,
+    renameTitle: '',
+    confirmDeleteCourseId: null,
+    liveCourseTitle: '',
+    liveShowRaw: false,
     noteTitle: '',
     noteTime: '00:00',
     noteKind: 'note',
@@ -71,6 +84,68 @@ export function mountAppView(rootEl, controller) {
     importFormat: 'auto',
     importContent: '',
   };
+
+  function isEditableTarget(target) {
+    if (!target || typeof target !== 'object') return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return Boolean(target.isContentEditable);
+  }
+
+  const handleGlobalKeydown = (e) => {
+    if (!rootEl.isConnected) return;
+    const state = controller.getState();
+    if (state.modals?.importOpen || state.modals?.settingsOpen) return;
+    const isEditable = isEditableTarget(e.target);
+
+    if (state.tab === 'cues' && state.activeCourse) {
+      const isSlash = e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !e.altKey;
+      const isFindCombo = (e.metaKey || e.ctrlKey) && !e.altKey && String(e.key || '').toLowerCase() === 'k';
+      if (isSlash || isFindCombo) {
+        e.preventDefault();
+        const input = document.getElementById('cue-search-input');
+        input?.focus();
+        input?.select?.();
+        return;
+      }
+    }
+
+    if (state.tab === 'cards' && state.activeCourse) {
+      const dueCards = getDueFlashcards(state);
+      const activeCard = dueCards[0] || null;
+      const isFlipped = Boolean(activeCard && state.flippedCardId === activeCard.id);
+      const action = resolveFlashcardShortcut(e.key, {
+        isFlipped,
+        hasActiveCard: Boolean(activeCard),
+        isEditable,
+      });
+      if (!action) return;
+      if (action === 'flip' && e.target?.tagName === 'BUTTON' && e.target.id !== 'flashcard-flip-btn') {
+        return;
+      }
+      e.preventDefault();
+      if (action === 'flip') {
+        controller.setState((prev) => ({ ...prev, flippedCardId: activeCard.id }));
+      } else {
+        void controller.reviewCard(activeCard.id, action);
+      }
+    }
+  };
+  document.addEventListener('keydown', handleGlobalKeydown);
+
+  function syncCourseUiDraft(state) {
+    if (drafts.lastCourseId !== state.activeCourseId) {
+      drafts.lastCourseId = state.activeCourseId;
+      drafts.renamingCourseId = null;
+      drafts.confirmDeleteCourseId = null;
+      drafts.renameTitle = state.activeCourse?.title || '';
+    }
+    const serverQuery = state.cuesPage?.query || '';
+    if (serverQuery !== drafts.lastSyncedQuery) {
+      drafts.lastSyncedQuery = serverQuery;
+      drafts.cueQuery = serverQuery;
+    }
+  }
 
   function syncNoteDraft(state) {
     const editingId = state.editingNoteId;
@@ -339,32 +414,207 @@ export function mountAppView(rootEl, controller) {
     );
   }
 
+  function renderCourseHeader(state) {
+    const course = state.activeCourse;
+    if (!course) return null;
+
+    const chapters = Array.isArray(course.chapters) ? course.chapters : [];
+    const completedSet = new Set(course.progress?.completedChapterIds || []);
+    const completedCount = chapters.filter((ch) => completedSet.has(ch.id)).length;
+    const totalChapters = chapters.length;
+    const pct = totalChapters > 0 ? Math.round((completedCount / totalChapters) * 100) : 0;
+
+    const isRenaming = drafts.renamingCourseId === course.id;
+    const isConfirmingDelete = drafts.confirmDeleteCourseId === course.id;
+
+    return h(
+      'div',
+      { className: 'course-header' },
+      h(
+        'div',
+        { className: 'course-header-top' },
+        isRenaming
+          ? h(
+              'form',
+              {
+                className: 'toolbar-row',
+                style: 'flex:1',
+                onsubmit: (e) => {
+                  e.preventDefault();
+                  void controller.renameCourse(drafts.renameTitle, course.id).then((res) => {
+                    if (res) {
+                      drafts.renamingCourseId = null;
+                      controller.setState((prev) => ({ ...prev }));
+                    }
+                  });
+                },
+              },
+              h('input', {
+                type: 'text',
+                id: 'course-rename-input',
+                className: 'input search-input',
+                'aria-label': '重命名课程',
+                value: drafts.renameTitle,
+                oninput: (e) => { drafts.renameTitle = e.target.value; },
+              }),
+              h('button', { type: 'submit', className: 'btn btn-primary' }, '保存'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-ghost',
+                  onclick: () => {
+                    drafts.renamingCourseId = null;
+                    controller.setState((prev) => ({ ...prev }));
+                  },
+                },
+                '取消',
+              ),
+            )
+          : h(
+              'div',
+              { className: 'course-header-info' },
+              h('h1', { className: 'course-header-title' }, course.title || course.id),
+              h(
+                'div',
+                { className: 'course-card-meta tabular' },
+                h('span', {}, course.sourceType || 'manual'),
+                h('span', {}, `${course.cueCount ?? 0} 句`),
+                totalChapters > 0
+                  ? h('span', {}, `掌握进度 ${completedCount}/${totalChapters} 节 (${pct}%)`)
+                  : null,
+              ),
+            ),
+        !isRenaming
+          ? h(
+              'div',
+              { className: 'toolbar-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-soft',
+                  onclick: () => {
+                    drafts.renamingCourseId = course.id;
+                    drafts.renameTitle = course.title || '';
+                    drafts.confirmDeleteCourseId = null;
+                    controller.setState((prev) => ({ ...prev }));
+                  },
+                },
+                '重命名',
+              ),
+              isConfirmingDelete
+                ? [
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-danger',
+                        onclick: () => {
+                          drafts.confirmDeleteCourseId = null;
+                          void controller.deleteCourse(course.id);
+                        },
+                      },
+                      '确认删除',
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-ghost',
+                        onclick: () => {
+                          drafts.confirmDeleteCourseId = null;
+                          controller.setState((prev) => ({ ...prev }));
+                        },
+                      },
+                      '取消',
+                    ),
+                  ]
+                : h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-ghost',
+                      style: 'color:var(--err)',
+                      onclick: () => {
+                        drafts.confirmDeleteCourseId = course.id;
+                        controller.setState((prev) => ({ ...prev }));
+                      },
+                    },
+                    '删除课程',
+                  ),
+            )
+          : null,
+      ),
+      totalChapters > 0
+        ? h(
+            'div',
+            { className: 'mastery-bar-wrap' },
+            h(
+              'div',
+              {
+                className: 'mastery-track',
+                role: 'progressbar',
+                'aria-label': '章节掌握进度',
+                'aria-valuemin': '0',
+                'aria-valuemax': String(totalChapters),
+                'aria-valuenow': String(completedCount),
+              },
+              h('div', { className: 'mastery-fill', style: `width:${pct}%` }),
+            ),
+          )
+        : null,
+    );
+  }
+
   function renderCuesTab(state) {
     if (!state.activeCourse) return renderEmptyCourseState();
 
     const chapters = state.activeCourse.chapters || [];
+    const completedSet = new Set(state.activeCourse.progress?.completedChapterIds || []);
     const { items, total, offset, limit } = state.cuesPage;
     const selectedSet = new Set(state.selectedCueIds);
 
     const chapterStrip = chapters.length > 0
       ? h(
           'div',
-          { className: 'chapter-strip', 'aria-label': '章节跳转' },
-          chapters.map((ch) =>
-            h(
-              'button',
+          { className: 'chapter-strip', 'aria-label': '章节跳转与掌握标记' },
+          chapters.map((ch) => {
+            const isActive = state.focusMs >= ch.startMs && state.focusMs <= ch.endMs;
+            const isDone = completedSet.has(ch.id);
+            return h(
+              'div',
               {
-                type: 'button',
-                className: 'chip',
+                className: 'chapter-pill',
                 dataset: {
-                  active: state.focusMs >= ch.startMs && state.focusMs <= ch.endMs ? 'true' : 'false',
+                  active: isActive ? 'true' : 'false',
+                  completed: isDone ? 'true' : 'false',
                 },
-                onclick: () => controller.jumpToChapter(ch.startMs),
               },
-              h('span', { className: 'mono' }, formatTimeMs(ch.startMs)),
-              h('span', {}, ch.title || ch.id),
-            ),
-          ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'chapter-jump-btn',
+                  onclick: () => void controller.jumpToCueTimestamp(ch.startMs),
+                },
+                h('span', { className: 'mono' }, formatTimeMs(ch.startMs)),
+                h('span', {}, ch.title || ch.id),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'chapter-done-btn',
+                  'aria-pressed': isDone ? 'true' : 'false',
+                  'aria-label': `标记章节 ${ch.title || ch.id} ${isDone ? '未完成' : '已完成'}`,
+                  title: isDone ? '已完成（点击取消）' : '标记为已完成',
+                  onclick: () => void controller.toggleChapterCompleted(ch.id),
+                },
+                '✓',
+              ),
+            );
+          }),
         )
       : null;
 
@@ -374,14 +624,16 @@ export function mountAppView(rootEl, controller) {
         className: 'toolbar-row',
         onsubmit: (e) => {
           e.preventDefault();
-          void controller.loadCues(0, drafts.cueQuery.trim());
+          const q = drafts.cueQuery.trim();
+          drafts.lastSyncedQuery = q;
+          void controller.loadCues(0, q);
         },
       },
       h('input', {
         type: 'search',
         id: 'cue-search-input',
         className: 'input search-input',
-        placeholder: '搜索双语字幕 / OCR 文本...',
+        placeholder: '搜索双语字幕 / OCR 文本... (按 / 或 Ctrl+K 聚焦)',
         'aria-label': '搜索双语字幕',
         value: drafts.cueQuery,
         oninput: (e) => {
@@ -397,6 +649,7 @@ export function mountAppView(rootEl, controller) {
               className: 'btn btn-ghost',
               onclick: () => {
                 drafts.cueQuery = '';
+                drafts.lastSyncedQuery = '';
                 void controller.loadCues(0, '');
               },
             },
@@ -416,9 +669,16 @@ export function mountAppView(rootEl, controller) {
           { className: 'cue-list' },
           items.map((cue) => {
             const isSelected = selectedSet.has(cue.id);
+            const isFocused = state.focusMs > 0 && (cue.t0Ms ?? 0) <= state.focusMs && (cue.t1Ms ?? cue.t0Ms ?? 0) >= state.focusMs;
             return h(
               'div',
-              { className: 'cue-row', dataset: { selected: isSelected ? 'true' : 'false' } },
+              {
+                className: 'cue-row',
+                dataset: {
+                  selected: isSelected ? 'true' : 'false',
+                  focused: isFocused ? 'true' : 'false',
+                },
+              },
               h(
                 'label',
                 { className: 'cue-check-wrap', 'aria-label': `选择字幕 ${formatTimeMs(cue.t0Ms)}` },
@@ -656,7 +916,17 @@ export function mountAppView(rootEl, controller) {
                 h(
                   'div',
                   { className: 'toolbar-row' },
-                  h('span', { className: 'chip mono' }, formatTimeMs(n.tMs || 0)),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'chip mono',
+                      title: '跳转到对应字幕',
+                      'aria-label': `跳转到 ${formatTimeMs(n.tMs || 0)} 字幕`,
+                      onclick: () => void controller.jumpToCueTimestamp(n.tMs || 0),
+                    },
+                    formatTimeMs(n.tMs || 0),
+                  ),
                   h('span', { className: 'tag-pill' }, n.kind || 'note'),
                   h('span', { className: 'note-title' }, n.title || '无标题笔记'),
                 ),
@@ -716,7 +986,16 @@ export function mountAppView(rootEl, controller) {
             { className: 'toolbar-row', style: 'justify-content:space-between' },
             h('span', { className: 'tag-pill mono' }, `Box ${activeCard.box || 1}`),
             activeCard.tMs !== undefined
-              ? h('span', { className: 'tag-pill mono' }, formatTimeMs(activeCard.tMs))
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'chip mono',
+                    title: '跳转到对应字幕',
+                    onclick: () => void controller.jumpToCueTimestamp(activeCard.tMs || 0),
+                  },
+                  formatTimeMs(activeCard.tMs),
+                )
               : null,
           ),
           h('div', { className: 'flashcard-front' }, activeCard.front),
@@ -731,10 +1010,11 @@ export function mountAppView(rootEl, controller) {
                   'button',
                   {
                     type: 'button',
+                    id: 'flashcard-flip-btn',
                     className: 'btn btn-primary',
                     onclick: () => controller.setState((prev) => ({ ...prev, flippedCardId: activeCard.id })),
                   },
-                  '显示答案',
+                  '显示答案 (空格 / Enter)',
                 )
               : [
                   h(
@@ -744,7 +1024,7 @@ export function mountAppView(rootEl, controller) {
                       className: 'btn btn-danger',
                       onclick: () => void controller.reviewCard(activeCard.id, 'again'),
                     },
-                    '重来 (10m)',
+                    '重来 10m (1)',
                   ),
                   h(
                     'button',
@@ -753,7 +1033,7 @@ export function mountAppView(rootEl, controller) {
                       className: 'btn btn-soft',
                       onclick: () => void controller.reviewCard(activeCard.id, 'good'),
                     },
-                    '记住 (Good)',
+                    '记住 Good (2)',
                   ),
                   h(
                     'button',
@@ -762,7 +1042,7 @@ export function mountAppView(rootEl, controller) {
                       className: 'btn btn-primary',
                       onclick: () => void controller.reviewCard(activeCard.id, 'easy'),
                     },
-                    '简单 (Easy)',
+                    '简单 Easy (3)',
                   ),
                 ],
           ),
@@ -981,7 +1261,9 @@ export function mountAppView(rootEl, controller) {
 
   function renderLiveTab(state) {
     const online = Boolean(state.live?.engineOnline);
-    const events = state.liveEvents || [];
+    const events = state.liveEvents || state.live?.events || [];
+    const paired = pairLiveEvents(events);
+    const canMessage = Boolean(state.capabilities?.canMessage);
 
     const headerCard = h(
       'div',
@@ -999,6 +1281,7 @@ export function mountAppView(rootEl, controller) {
             h('span', {}, online ? `实时引擎在线 · ${state.live.activeSessions} 个会话` : '实时引擎离线'),
           ),
           h('span', { className: 'mono', style: 'font-size:12px;color:var(--text-2)' }, state.settings.engineUrl),
+          h('span', { className: 'tag-pill tabular' }, `${paired.length} 对双语 · ${events.length} 原始事件`),
         ),
         h(
           'div',
@@ -1024,6 +1307,67 @@ export function mountAppView(rootEl, controller) {
           ),
         ),
       ),
+      h(
+        'div',
+        { className: 'toolbar-row', style: 'justify-content:space-between' },
+        h(
+          'div',
+          { className: 'toolbar-row', style: 'flex:1' },
+          h('input', {
+            type: 'text',
+            id: 'live-course-title-input',
+            className: 'input search-input',
+            placeholder: '保存为课程名称（可选，默认按时间命名）',
+            'aria-label': '保存直播课程名称',
+            value: drafts.liveCourseTitle,
+            oninput: (e) => { drafts.liveCourseTitle = e.target.value; },
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary',
+              onclick: () => {
+                void controller.saveLiveAsCourse(drafts.liveCourseTitle).then((sc) => {
+                  if (sc?.courseId) {
+                    drafts.liveCourseTitle = '';
+                  }
+                });
+              },
+            },
+            '保存直播为课程',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'toolbar-row' },
+          canMessage
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-soft',
+                  onclick: () => void controller.sendLiveSummaryPrompt(),
+                },
+                '问 Agent 刚才讲了什么',
+              )
+            : h('span', { style: 'font-size:12px;color:var(--text-2)' }, '请在对话侧边栏打开以向 Agent 提问'),
+          events.length > 0
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-ghost',
+                  onclick: () => {
+                    drafts.liveShowRaw = !drafts.liveShowRaw;
+                    controller.setState((prev) => ({ ...prev }));
+                  },
+                },
+                drafts.liveShowRaw ? '隐藏原始事件' : `原始事件 (${events.length})`,
+              )
+            : null,
+        ),
+      ),
       !online
         ? h(
             'p',
@@ -1033,11 +1377,34 @@ export function mountAppView(rootEl, controller) {
         : null,
     );
 
-    const feed = events.length === 0
-      ? h('div', { className: 'empty-state' }, h('p', { className: 'empty-desc' }, '暂无实时同传事件。'))
+    const pairedFeed = paired.length === 0
+      ? h('div', { className: 'empty-state' }, h('p', { className: 'empty-desc' }, '暂无实时双语同传字幕片段。'))
       : h(
           'div',
           { className: 'cue-list' },
+          paired.slice().reverse().map((item) =>
+            h(
+              'article',
+              { className: 'live-pair-card' },
+              h(
+                'div',
+                { className: 'cue-meta mono' },
+                h('span', {}, `${formatTimeMs(item.t0Ms)} - ${formatTimeMs(item.t1Ms)}`),
+                h('span', {}, `#${item.id}`),
+                h('span', { className: 'tag-pill' }, item.dst ? '已译' : '翻译中...'),
+              ),
+              item.dst ? h('div', { className: 'cue-dst' }, item.dst) : null,
+              item.src ? h('div', { className: 'cue-src' }, item.src) : null,
+              item.ocr ? h('div', { className: 'cue-ocr' }, `OCR: ${item.ocr}`) : null,
+            ),
+          ),
+        );
+
+    const rawFeed = drafts.liveShowRaw && events.length > 0
+      ? h(
+          'div',
+          { className: 'cue-list' },
+          h('div', { style: 'font-size:12px;color:var(--text-2);font-weight:600' }, '原始事件流'),
           events.slice().reverse().map((ev) =>
             h(
               'div',
@@ -1050,9 +1417,10 @@ export function mountAppView(rootEl, controller) {
               ),
             ),
           ),
-        );
+        )
+      : null;
 
-    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, headerCard, feed);
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, headerCard, pairedFeed, rawFeed);
   }
 
   function renderActionDock(state) {
@@ -1375,6 +1743,7 @@ export function mountAppView(rootEl, controller) {
   }
 
   function render(state) {
+    syncCourseUiDraft(state);
     const activeEl = document.activeElement;
     const focusId = activeEl && activeEl.id && rootEl.contains(activeEl) ? activeEl.id : null;
     const selStart = activeEl && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
@@ -1398,6 +1767,7 @@ export function mountAppView(rootEl, controller) {
         h(
           'main',
           { className: 'study-stage' },
+          renderCourseHeader(state),
           renderTablist(state),
           h(
             'section',

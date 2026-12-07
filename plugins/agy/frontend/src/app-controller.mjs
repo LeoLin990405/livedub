@@ -16,6 +16,9 @@ import {
   removeCardInState,
   setGlossaryInState,
   mergeLiveEvents,
+  pairLiveEvents,
+  setCourseProgressInState,
+  renameCourseInState,
   addToast,
   dismissToast,
 } from './state.mjs';
@@ -23,6 +26,7 @@ import {
   findMatchedGlossary,
   buildModelContextItems,
   buildStudyPrompt,
+  buildLiveSummaryPrompt,
 } from './prompts.mjs';
 
 const DEFAULT_TOGGLE_AUX_PANE_SCHEMA = {
@@ -561,12 +565,198 @@ export function createController({
     }
   }
 
+  async function jumpToCueTimestamp(tMs) {
+    const targetMs = Math.max(0, Math.round(Number(tMs) || 0));
+    setState((prev) => ({
+      ...setTabState(prev, 'cues'),
+      focusMs: targetMs,
+    }));
+    const courseId = state.activeCourseId;
+    if (!courseId) return false;
+
+    const limit = state.cuesPage.limit || 50;
+    const hasUnfiltered = !state.cuesPage.query && state.cuesPage.items.length > 0;
+
+    const coversPage = (items, offset, total) => {
+      if (!items.length) return false;
+      const firstStart = items[0].t0Ms ?? 0;
+      const lastEnd = items[items.length - 1].t1Ms ?? items[items.length - 1].t0Ms ?? 0;
+      if (targetMs >= firstStart && targetMs <= lastEnd) return true;
+      if (offset === 0 && targetMs <= lastEnd) return true;
+      if (offset + items.length >= total && targetMs >= firstStart) return true;
+      return false;
+    };
+
+    if (hasUnfiltered && coversPage(state.cuesPage.items, state.cuesPage.offset, state.cuesPage.total)) {
+      return true;
+    }
+
+    let lo = 0;
+    let hi = 0;
+    let bestPage = null;
+
+    if (hasUnfiltered && state.cuesPage.total > limit) {
+      const currentPage = Math.floor(state.cuesPage.offset / limit);
+      const lastPage = Math.max(0, Math.floor((state.cuesPage.total - 1) / limit));
+      const firstStart = state.cuesPage.items[0].t0Ms ?? 0;
+      if (targetMs < firstStart) {
+        lo = 0;
+        hi = Math.max(0, currentPage - 1);
+      } else {
+        lo = Math.min(lastPage, currentPage + 1);
+        hi = lastPage;
+      }
+    } else {
+      const page0 = await callTool('app_list_cues', { courseId, offset: 0, limit });
+      bestPage = page0;
+      const p0Items = page0.items || [];
+      if (coversPage(p0Items, page0.offset ?? 0, page0.total ?? p0Items.length) || (page0.total ?? 0) <= limit) {
+        setState((prev) => setCuesData(prev, { ...page0, query: '' }));
+        return true;
+      }
+      lo = 1;
+      hi = Math.max(1, Math.floor(((page0.total ?? 0) - 1) / limit));
+    }
+
+    for (let step = 0; step < 12 && lo <= hi; step += 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      const page = await callTool('app_list_cues', { courseId, offset: mid * limit, limit });
+      const items = page.items || [];
+      if (items.length === 0) {
+        hi = mid - 1;
+        continue;
+      }
+      bestPage = page;
+      const pFirst = items[0].t0Ms ?? 0;
+      const pLast = items[items.length - 1].t1Ms ?? items[items.length - 1].t0Ms ?? 0;
+      if (targetMs < pFirst) {
+        hi = mid - 1;
+      } else if (targetMs > pLast) {
+        lo = mid + 1;
+      } else {
+        break;
+      }
+    }
+
+    if (bestPage) {
+      setState((prev) => setCuesData(prev, { ...bestPage, query: '' }));
+    }
+    return true;
+  }
+
   function jumpToChapter(startMs) {
-    setState((prev) => ({ ...prev, focusMs: Math.max(0, Number(startMs) || 0) }));
-    const items = state.cuesPage.items;
-    const hit = items.find((c) => (c.t0Ms ?? 0) >= startMs);
-    if (!hit && state.activeCourseId) {
-      void loadCues(0, '');
+    return jumpToCueTimestamp(startMs);
+  }
+
+  async function toggleChapterCompleted(chapterId) {
+    const courseId = state.activeCourseId;
+    if (!courseId || !chapterId || !state.activeCourse) return null;
+    const prevIds = Array.isArray(state.activeCourse.progress?.completedChapterIds)
+      ? state.activeCourse.progress.completedChapterIds
+      : [];
+    const nextIds = prevIds.includes(chapterId)
+      ? prevIds.filter((id) => id !== chapterId)
+      : [...prevIds, chapterId];
+    try {
+      const sc = await callTool('app_manage_course', {
+        action: 'set_progress',
+        courseId,
+        completedChapterIds: nextIds,
+      });
+      const nextProgress = sc?.progress && Array.isArray(sc.progress.completedChapterIds)
+        ? sc.progress
+        : { ...(state.activeCourse.progress || {}), completedChapterIds: nextIds };
+      setState((prev) => setCourseProgressInState(prev, nextProgress, courseId));
+      return nextProgress;
+    } catch (err) {
+      notify({ title: '更新章节进度失败', detail: err.message, tone: 'err' });
+      return null;
+    }
+  }
+
+  async function renameCourse(title, courseId = state.activeCourseId) {
+    const trimmed = String(title || '').trim();
+    if (!courseId || !trimmed) {
+      notify({ title: '课程名称不能为空', tone: 'warn' });
+      return null;
+    }
+    try {
+      const sc = await callTool('app_manage_course', {
+        action: 'rename',
+        courseId,
+        title: trimmed,
+      });
+      const finalTitle = sc?.title || trimmed;
+      setState((prev) => renameCourseInState(prev, courseId, finalTitle));
+      notify({ title: '课程已重命名', tone: 'ok' });
+      return sc;
+    } catch (err) {
+      notify({ title: '重命名课程失败', detail: err.message, tone: 'err' });
+      return null;
+    }
+  }
+
+  async function deleteCourse(courseId = state.activeCourseId) {
+    if (!courseId) return false;
+    try {
+      await callTool('app_manage_course', {
+        action: 'delete',
+        courseId,
+      });
+      const deletedActive = courseId === state.activeCourseId;
+      if (deletedActive) {
+        setState((prev) => ({
+          ...prev,
+          activeCourseId: null,
+          activeCourse: null,
+          selectedCueIds: [],
+          editingNoteId: null,
+          flippedCardId: null,
+        }));
+      }
+      await bootstrap(deletedActive ? null : state.activeCourseId);
+      notify({ title: '课程已删除', tone: 'ok' });
+      return true;
+    } catch (err) {
+      notify({ title: '删除课程失败', detail: err.message, tone: 'err' });
+      return false;
+    }
+  }
+
+  async function saveLiveAsCourse(title = '') {
+    const trimmed = String(title || '').trim();
+    const sc = await importCourse({
+      source: 'live',
+      format: 'live',
+      ...(trimmed ? { title: trimmed } : {}),
+    });
+    if (sc?.courseId) {
+      setState((prev) => setTabState(prev, 'cues'));
+    }
+    return sc;
+  }
+
+  async function sendLiveSummaryPrompt() {
+    if (!state.capabilities.canMessage) {
+      notify({ title: '请在对话侧边栏打开以发送到对话', tone: 'info' });
+      return { ok: false, blocked: true };
+    }
+    const paired = pairLiveEvents(state.liveEvents);
+    const text = buildLiveSummaryPrompt(paired);
+    try {
+      const res = await app.sendMessage({
+        role: 'user',
+        content: [{ type: 'text', text }],
+      });
+      if (res?.isError) {
+        notify({ title: '发送总结请求被宿主拒绝', tone: 'warn' });
+        return { ok: false };
+      }
+      notify({ title: '已发送到对话', tone: 'ok' });
+      return { ok: true };
+    } catch (err) {
+      notify({ title: '发送总结请求失败', detail: err.message, tone: 'err' });
+      return { ok: false };
     }
   }
 
@@ -584,6 +774,7 @@ export function createController({
     selectCues,
     clearSelection,
     sendStudyPrompt,
+    sendLiveSummaryPrompt,
     saveNote,
     deleteNote,
     exportAndOpenMarkdown,
@@ -595,9 +786,14 @@ export function createController({
     reviewCard,
     deleteCard,
     importCourse,
+    saveLiveAsCourse,
+    toggleChapterCompleted,
+    renameCourse,
+    deleteCourse,
     saveSettings,
     pollLive,
     setLivePolling,
     jumpToChapter,
+    jumpToCueTimestamp,
   };
 }

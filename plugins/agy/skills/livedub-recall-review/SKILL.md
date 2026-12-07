@@ -2,9 +2,10 @@
 name: livedub-recall-review
 description: >-
   Run daily or post-lecture spaced-repetition review with LiveDub: fetch due
-  flashcards via manage_flashcards({ action: "due" }), enforce active recall
-  before revealing answers, submit Leitner ratings (again/good/easy), run a
-  3-question recall check, and log weak spots via manage_study_notes({ kind: "quiz" }).
+  flashcards via manage_flashcards({ action: "due" }) or inspect deck status via
+  livedub://course/{courseId}/flashcards, enforce active recall before revealing
+  answers, submit Leitner ratings (again/good/easy), run a 3-question recall
+  check, and log weak spots via manage_study_notes({ kind: "quiz" }).
 ---
 
 # LiveDub 主动回忆与间隔复习工作流（Recall Review Skill）
@@ -16,7 +17,7 @@ description: >-
 1. 调用 `manage_flashcards({ action: "due", courseId?, limit: 20 })`：
    - **每日全局复习**：省略 `courseId`，跨所有课程汇总 `nextReviewAt <= now` 的到期卡片；
    - **单课课后复习**：传入指定 `courseId`。
-2. 若当前没有到期卡片，告知用户下次复习时间，并可选列出该课卡片（`manage_flashcards({ action: "list", courseId })`）或直接进入第 3 步「3 道检测题」。
+2. 若当前没有到期卡片，告知用户下次复习时间，并可选列出该课卡片（`manage_flashcards({ action: "list", courseId })` 或读取 `livedub://course/{courseId}/flashcards` 查看整套卡组与 Leitner 盒分布），或直接进入第 3 步「3 道检测题」。
 3. 若需要定位面板，可调用 `open_study_pane({ courseId, tab: "cards" })`。
 
 ## 2. 主动回忆循环（先回忆，再揭晓，后评分）

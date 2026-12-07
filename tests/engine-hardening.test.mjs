@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { test } from 'node:test';
 
 import { startServer } from '../engine/server.mjs';
 import { collectPage } from '../engine/page/parse.mjs';
 import { createStreamCloudAsr } from '../engine/asr/stream-cloud.mjs';
 import { attachWebSocketServer } from '../engine/ws.mjs';
+import { createSession } from '../engine/pipeline.mjs';
 import { silencePcm } from './helpers.mjs';
 
 function makeTempDir(prefix = 'livedub-hardening-') {
@@ -491,5 +493,203 @@ test('GET /api/live/events: 记录 segment/final translation/status/visual-conte
   } finally {
     await srv.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 7. EH-06: End-to-End plan.rate Catch-Up Acceleration (pipeline + studio + extension)
+// ---------------------------------------------------------------------------
+
+function extractSection(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  assert.notEqual(start, -1, `missing start marker: ${startMarker}`);
+  const end = source.indexOf(endMarker, start);
+  assert.notEqual(end, -1, `missing end marker: ${endMarker}`);
+  return source.slice(start, end);
+}
+
+test('EH-06: Session 透传并钳制 plan.rate，按有效时长推进 scheduledEndMs；studio 与 extension 按 rate 设置 playbackRate.value', async () => {
+  // 1) Engine pipeline: rate=1.2 透传并压缩 scheduledEndMs；rate=1 省略 rate 字段；极值钳制到 [0.5, 2.0]
+  const runPipelineCase = async (planRates) => {
+    const events = [];
+    let asrOnEvent = null;
+    let planIndex = 0;
+    const config = {
+      ...testConfig(),
+      tts: {
+        provider: 'mock',
+        sampleRate: 24000,
+        speed: 1,
+        voiceMode: 'preset',
+        presetVoices: { default: 'mock-female' },
+        chunk: { minClauseChars: 2, maxChunkChars: 80 },
+      },
+    };
+    const session = await createSession({
+      id: 'eh-06-rate',
+      options: { source: 'test', langFrom: 'en', langTo: 'zh' },
+      emit: (ev) => events.push(ev),
+      log: () => {},
+      deps: {
+        config,
+        createAsr: ({ onEvent }) => {
+          asrOnEvent = onEvent;
+          return { async start() {}, async push() {}, async flush() {}, async close() {} };
+        },
+        createTranslator: () => ({
+          name: 'mock-tr',
+          async translate() {
+            return { text: '测试句子。' };
+          },
+        }),
+        createTts: () => ({
+          name: 'mock-tts',
+          async *synthesizeStream() {
+            // 24000 Hz * 2 bytes/sample * 1.2s = 57,600 bytes -> durationMs = 1200
+            yield { pcm: Buffer.alloc(57600), sampleRate: 24000 };
+            yield { pcm: Buffer.alloc(57600), sampleRate: 24000 };
+          },
+        }),
+        createScheduler: () => ({
+          name: 'mock-sched',
+          plan({ readyAtMs }) {
+            const rate = planRates[planIndex] ?? 1;
+            planIndex += 1;
+            return { action: 'play', startMs: readyAtMs, rate };
+          },
+        }),
+        createVoiceManager: () => ({
+          async ensureVoice() {
+            return { mode: 'preset', voiceId: 'mock-female', degraded: false };
+          },
+        }),
+        splitForTtsFallback: (text) => [String(text).trim()],
+      },
+    });
+
+    await waitFor(() => events.some((e) => e?.type === 'ready'), 3000, 'eh-06 ready');
+    session.onAudio(silencePcm(100, 16000), 0);
+    asrOnEvent({ type: 'final', text: 'Hello world.', t0Ms: 0, t1Ms: 500, lang: 'en' });
+    await waitFor(() => events.some((e) => e?.type === 'dub' && e.final === true), 3000, 'eh-06 dub final');
+    await session.close('eh-06 done');
+    return events.filter((e) => e?.type === 'dub');
+  };
+
+  // Case A: rate=1.2 -> 1200ms 音频有效占用 Math.max(1, Math.round(1200 / 1.2)) = 1000ms
+  const accelDubs = await runPipelineCase([1.2, 1.2]);
+  const chunksA = accelDubs.filter((d) => !d.final);
+  const finalA = accelDubs.find((d) => d.final);
+  assert.equal(chunksA.length, 2);
+  assert.equal(chunksA[0].durationMs, 1200);
+  assert.equal(chunksA[0].rate, 1.2);
+  assert.equal(chunksA[1].rate, 1.2);
+  assert.equal(chunksA[1].startMs, chunksA[0].startMs + Math.max(1, Math.round(1200 / 1.2)));
+  assert.equal(finalA.startMs, chunksA[1].startMs + Math.max(1, Math.round(1200 / 1.2)));
+
+  // Case B: rate=1 -> 省略 rate（不破坏旧契约），scheduledEndMs 推进 1200ms
+  const normalDubs = await runPipelineCase([1, 1]);
+  const chunksB = normalDubs.filter((d) => !d.final);
+  assert.equal(chunksB.length, 2);
+  assert.equal('rate' in chunksB[0], false);
+  assert.equal(chunksB[1].startMs, chunksB[0].startMs + 1200);
+
+  // Case C: 极值钳制 [0.5, 2.0]
+  const clampedDubs = await runPipelineCase([5, 0.1]);
+  const chunksC = clampedDubs.filter((d) => !d.final);
+  assert.equal(chunksC[0].rate, 2);
+  assert.equal(chunksC[1].startMs, chunksC[0].startMs + Math.max(1, Math.round(1200 / 2)));
+  assert.equal(chunksC[1].rate, 0.5);
+  const finalC = clampedDubs.find((d) => d.final);
+  assert.equal(finalC.startMs, chunksC[1].startMs + Math.max(1, Math.round(1200 / 0.5)));
+
+  // 2) studio/app.mjs: playDubEvent 设置 source.playbackRate.value（钳制 [0.5, 2.0]）
+  const studioSource = fs.readFileSync(new URL('../studio/app.mjs', import.meta.url), 'utf8');
+  const playDubSnippet = extractSection(
+    studioSource,
+    'function playDubEvent(event, { nowMs })',
+    '// -------------------------------------------------------------------- 字幕',
+  );
+  const studioSources = [];
+  const studioLogs = [];
+  const studioSandbox = {
+    Math,
+    Number,
+    String,
+    decodePcmBase64: () => new Int16Array([1000, -1000]),
+    getAudioContext: () => ({
+      state: 'running',
+      currentTime: 10,
+      createBuffer: (_ch, len) => ({ getChannelData: () => new Float32Array(len) }),
+      createBufferSource: () => {
+        const src = { buffer: null, playbackRate: { value: 1 }, connect() {}, start() {}, onended: null };
+        studioSources.push(src);
+        return src;
+      },
+    }),
+    state: { capture: { dubGain: {} }, dub: { active: new Set() } },
+    duckOriginal: () => {},
+    formatMs: (ms) => `${ms}ms`,
+    logEvent: (tag, msg) => studioLogs.push({ tag, msg }),
+  };
+  vm.runInNewContext(`${playDubSnippet}\nglobalThis.__playDubEvent = playDubEvent;`, studioSandbox);
+  for (const [inputRate, expectedRate] of [
+    [1.2, 1.2],
+    [5, 2],
+    [0.1, 0.5],
+    [undefined, 1],
+  ]) {
+    studioSandbox.__playDubEvent(
+      { seq: 1, pcm: 'AAAA', sampleRate: 24000, startMs: 1000, durationMs: 1200, ...(inputRate !== undefined ? { rate: inputRate } : {}) },
+      { nowMs: 1000 },
+    );
+    const created = studioSources.at(-1);
+    assert.equal(created.playbackRate.value, expectedRate, `studio playbackRate for rate=${inputRate}`);
+  }
+  assert.match(studioLogs[0].msg, /1000ms/, 'studio dub log reflects effective durationMs / rate');
+
+  // 3) extension/offscreen.js: scheduleDub 设置 source.playbackRate.value（钳制 [0.5, 2.0]）
+  const offscreenSource = fs.readFileSync(new URL('../extension/offscreen.js', import.meta.url), 'utf8');
+  const scheduleDubSnippet = extractSection(
+    offscreenSource,
+    'function scheduleDub(event)',
+    'function computeDubStartTime(',
+  );
+  const extSources = [];
+  const extSandbox = {
+    Math,
+    Number,
+    base64ToFloat32: () => new Float32Array([0.1, -0.1]),
+    log: () => {},
+    computeDubStartTime: () => 10.05,
+    runtime: {
+      dubSources: new Set(),
+      monitorCtx: {
+        createBuffer: (_ch, len) => ({ getChannelData: () => new Float32Array(len) }),
+        createBufferSource: () => {
+          const src = { buffer: null, playbackRate: { value: 1 }, connect() { return this; }, start() {}, onended: null };
+          extSources.push(src);
+          return src;
+        },
+        createGain: () => ({ gain: { value: 1 }, connect() { return this; }, disconnect() {} }),
+        destination: {},
+      },
+    },
+  };
+  vm.runInNewContext(`${scheduleDubSnippet}\nglobalThis.__scheduleDub = scheduleDub;`, extSandbox);
+  for (const [inputRate, expectedRate] of [
+    [1.2, 1.2],
+    [5, 2],
+    [0.1, 0.5],
+    [undefined, 1],
+  ]) {
+    extSandbox.__scheduleDub({
+      pcm: 'AAAA',
+      sampleRate: 24000,
+      startMs: 1000,
+      durationMs: 1200,
+      ...(inputRate !== undefined ? { rate: inputRate } : {}),
+    });
+    const created = extSources.at(-1);
+    assert.equal(created.playbackRate.value, expectedRate, `offscreen playbackRate for rate=${inputRate}`);
   }
 });

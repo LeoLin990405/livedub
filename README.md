@@ -41,10 +41,11 @@ Streaming ASR · incremental translation · cloned-voice dubbing · bilingual su
   system audio, so its original and dub play together.
 - **Four capture surfaces.** A Chrome extension for tab audio, a local studio for files and course
   pages, a macOS overlay for system audio, and a batch runner for offline output.
-- **Antigravity (`agy`) learning plugin.** A zero-dependency Node ESM Stdio MCP server (`14` tools,
-  `livedub://` Markdown resources, `4` MCP prompts), an isolated single-file MCP App UI
-  (`aux_pane` + `global`), and `4` study skills (`livedub-study`, `livedub-code-along`,
-  `livedub-recall-review`, `livedub-live-companion`), plus engine Origin/SSRF/buffer hardening.
+- **Antigravity (`agy`) learning plugin.** A zero-dependency Node ESM Stdio MCP server (`16` tools,
+  `3` `livedub://` Markdown resource templates, `4` MCP prompts), an isolated single-file MCP App UI
+  (`aux_pane` + `global` with paired live transcript, chapter mastery progress, and keyboard shortcuts),
+  and `4` study skills (`livedub-study`, `livedub-code-along`, `livedub-recall-review`,
+  `livedub-live-companion`), plus engine Origin/SSRF/buffer hardening and dub catch-up `rate` acceleration.
 - **Study notes.** Notes carry video timestamps, bilingual quotes, screenshots and code blocks, and
   export to Markdown with a course outline. All three UIs and a CLI can create them.
 - **Visual notes and chapters.** Keyframe sampling plus local macOS Vision OCR (optional VLM)
@@ -151,7 +152,7 @@ Offline batch: `npm run batch` runs the real pipeline over `demo/original.mp4` a
 | **macOS overlay** | `bash scripts/build-macos.sh` | System audio (display mix) through ScreenCaptureKit, floating bilingual panel, Chinese dub |
 | **Offline batch** | `npm run batch` | Burned-in bilingual subtitles, mixed dub, SRT/JSONL/metrics artifacts |
 | **Notes CLI** | `npm run note -- "..."` | Timestamped quick note; falls back to `data/notes/` when the engine is offline |
-| **Antigravity (`agy`) plugin** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App workspace (`aux_pane` + `global`), 14 MCP tools, `livedub://` resources, 4 prompts, 4 skills, optional live observer sync |
+| **Antigravity (`agy`) plugin** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App workspace (`aux_pane` + `global`), 16 MCP tools, 3 `livedub://` templates, 4 prompts, 4 skills, live-to-course capture |
 
 | Profile | Command | ASR backend | Repo-measured e2e |
 |---|---|---|---|
@@ -216,23 +217,28 @@ The full screenshot set, notes workflow, Obsidian example, and troubleshooting t
 A separated frontend/backend study companion inside Antigravity (full SDD specification in
 [`docs/specs/agy-learning-plugin.md`](docs/specs/agy-learning-plugin.md)):
 
-- **Zero-dependency Stdio MCP backend (`plugins/agy/backend/`).** Exposes `7` model+app tools
-  (`open_study_pane`, `import_course`, `get_lecture_context`, `manage_study_notes`,
-  `manage_glossary`, `manage_flashcards`, `get_live_status`, capped at `<= 64 KiB` serialized
-  results), `7` app-only tools (`app_get_bootstrap`, `app_list_cues`, `app_save_note`,
-  `app_delete_note`, `app_save_settings`, `app_manage_flashcards`, `app_poll_live`), dynamic
-  `livedub://course/{courseId}/summary` & `/notes` Markdown resource templates, and `4`
+- **Zero-dependency Stdio MCP backend (`plugins/agy/backend/`).** Exposes `8` model+app tools
+  (`open_study_pane`, `import_course` with `format: "live"` live-to-course capture,
+  `get_lecture_context`, `manage_study_notes`, `manage_glossary`, `manage_flashcards`,
+  `get_live_status`, `search_study_library`, capped at `<= 64 KiB` serialized results), `8` app-only
+  tools (`app_get_bootstrap`, `app_list_cues`, `app_save_note`, `app_delete_note`,
+  `app_save_settings`, `app_manage_flashcards`, `app_poll_live`, `app_manage_course`), `3` dynamic
+  `livedub://course/{courseId}/summary`, `/notes` & `/flashcards` Markdown resource templates, and `4`
   lecture-grounded MCP prompts (`feynman_explain`, `code_along_exercise`, `recall_quiz_3q`,
   `chapter_synthesis`), persisting all state atomically in `${PLUGIN_DATA}` (zero `localStorage`).
 - **Isolated single-file MCP App UI (`plugins/agy/frontend/` → `plugins/agy/ui/study.html`).**
   Built with `@modelcontextprotocol/ext-apps` and `esbuild` inside `plugins/agy/frontend/` (root
   `package.json` keeps zero dependencies), runs with zero `connectDomains` (all UI↔backend calls
-  use `app.callServerTool()`), and attaches both cue excerpts and `resource_link` context pills via
-  `app.updateModelContext()`.
-- **Four progressive-disclosure skills (`plugins/agy/skills/`).** `livedub-study` (import, Feynman
-  explanations, notes/Obsidian), `livedub-code-along` (3-step workspace exercise),
-  `livedub-recall-review` (Leitner spaced repetition + 3-question check), and
-  `livedub-live-companion` (live transcript Q&A + glossary curation via `GET /api/live/events`).
+  use `app.callServerTool()`), attaches cue excerpts and `resource_link` context pills via
+  `app.updateModelContext()`, and includes paired live transcript cards, one-click save-live-as-course
+  & live Agent summary, chapter mastery progress bar/toggles, inline course rename & two-step delete,
+  clickable note timestamp jump-to-cue, and keyboard shortcuts (`Space`/`Enter`/`1`/`2`/`3` on flashcards,
+  `/` or `⌘/Ctrl+K` for cue search).
+- **Four progressive-disclosure skills (`plugins/agy/skills/`).** `livedub-study` (import, library
+  search, Feynman explanations, notes/Obsidian), `livedub-code-along` (3-step workspace exercise),
+  `livedub-recall-review` (Leitner spaced repetition, `flashcards` resource + 3-question check), and
+  `livedub-live-companion` (live transcript Q&A, glossary curation, and `import_course` `format: "live"`
+  capture via `GET /api/live/events`).
 
 ```sh
 # Install self-contained plugin to ~/.gemini/config/plugins/livedub/ (no npm install required)
@@ -314,8 +320,9 @@ handling, and it does not claim production-scale multi-user behavior.
 - **Notes sync & local security.** Obsidian sync is a one-way export. Notes stay on the local
   machine unless the user puts `data/notes/` into their own sync folder. HTTP `/api/*` and `/health`
   enforce an `Origin` allowlist (`403` on disallowed origins), page parsing blocks IPv4/IPv6 SSRF
-  ranges, `stream-cloud` bounds its PCM buffer window, and `GET /api/live/events` exposes a
-  read-only event ring for live companions.
+  ranges, `stream-cloud` bounds its PCM buffer window, `GET /api/live/events` exposes a
+  read-only event ring for live companions, and dub scheduling propagates catch-up `rate`
+  acceleration (`MSG.DUB` → `playbackRate`) end to end.
 
 Roadmap:
 

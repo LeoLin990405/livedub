@@ -33,10 +33,16 @@ export const RESOURCE_TEMPLATES = Object.freeze([
     description: 'Timestamped study notes and bilingual quotes for a course rendered as Markdown.',
     mimeType: 'text/markdown',
   },
+  {
+    uriTemplate: 'livedub://course/{courseId}/flashcards',
+    name: 'Course Flashcards (Markdown)',
+    description: 'Leitner spaced-repetition flashcard deck (box summary and front/back cards) for a course rendered as Markdown.',
+    mimeType: 'text/markdown',
+  },
 ]);
 
 /**
- * Lists static UI resources plus dynamic summary/notes resources for up to 50 recent courses.
+ * Lists static UI resources plus dynamic summary/notes/flashcards resources for up to 50 recent courses.
  */
 export function listDynamicResources(store) {
   const resources = [...STATIC_RESOURCES];
@@ -54,6 +60,12 @@ export function listDynamicResources(store) {
         uri: `livedub://course/${course.id}/notes`,
         name: `${label} — Notes`,
         description: `Study notes and bilingual quotes for ${label}.`,
+        mimeType: 'text/markdown',
+      },
+      {
+        uri: `livedub://course/${course.id}/flashcards`,
+        name: `${label} — Flashcards`,
+        description: `Leitner flashcard deck for ${label}.`,
         mimeType: 'text/markdown',
       },
     );
@@ -112,6 +124,7 @@ export function renderCourseSummaryMarkdown(store, courseId) {
     '## 相关资源',
     '',
     `- 课程笔记：\`livedub://course/${course.id}/notes\``,
+    `- 课程闪卡：\`livedub://course/${course.id}/flashcards\``,
     '',
   );
 
@@ -128,7 +141,50 @@ export function renderCourseNotesMarkdown(store, courseId) {
 }
 
 /**
- * Resolves and reads either ui://livedub/study.html or livedub://course/<id>/(summary|notes).
+ * Renders a course's Leitner flashcard deck (box summary + front/back cards) as Markdown.
+ */
+export function renderCourseFlashcardsMarkdown(store, courseId) {
+  const course = store.getCourse(courseId);
+  const cards = [...store.readCourseFlashcards(course.id)].sort((a, b) =>
+    String(a.nextReviewAt ?? '').localeCompare(String(b.nextReviewAt ?? '')),
+  );
+  const summary = summarizeFlashcards(cards);
+
+  const lines = [
+    `# ${course.title || course.id} — Flashcards`,
+    '',
+    '## 记忆盒概览 (Leitner Box Summary)',
+    '',
+    `- **Course ID**: \`${course.id}\``,
+    `- **Total Cards**: ${summary.total}`,
+    `- **Due Now**: ${summary.dueCount}`,
+    `- **Boxes**: Box 1: ${summary.boxCounts[1]} · Box 2: ${summary.boxCounts[2]} · Box 3: ${summary.boxCounts[3]} · Box 4: ${summary.boxCounts[4]} · Box 5: ${summary.boxCounts[5]}`,
+    '',
+    '## 闪卡列表',
+    '',
+  ];
+
+  if (cards.length === 0) {
+    lines.push('（暂无闪卡）', '');
+  } else {
+    cards.forEach((card, idx) => {
+      const box = Number.isInteger(card.box) ? card.box : 1;
+      const tsLabel = Number.isInteger(card.tMs) ? ` · ${formatTimestamp(card.tMs)}` : '';
+      const dueLabel = card.nextReviewAt ? ` · Next: ${card.nextReviewAt}` : '';
+      lines.push(`### ${idx + 1}. \`${card.id}\` (Box ${box}${tsLabel}${dueLabel})`);
+      lines.push('');
+      lines.push(`**Front**: ${String(card.front ?? '').trim()}`);
+      lines.push('');
+      lines.push(`**Back**: ${String(card.back ?? '').trim()}`);
+      lines.push('');
+    });
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Resolves and reads either ui://livedub/study.html or livedub://course/<id>/(summary|notes|flashcards).
  */
 export function readDynamicResource(store, uri, { readStudyHtml }) {
   if (uri === UI_RESOURCE_URI) {
@@ -144,7 +200,7 @@ export function readDynamicResource(store, uri, { readStudyHtml }) {
     };
   }
 
-  const match = /^livedub:\/\/course\/([^/]+)\/(summary|notes)$/.exec(uri);
+  const match = /^livedub:\/\/course\/([^/]+)\/(summary|notes|flashcards)$/.exec(uri);
   if (!match) {
     throw new RpcError(-32602, `Unknown resource URI: ${uri}`);
   }
@@ -159,9 +215,10 @@ export function readDynamicResource(store, uri, { readStudyHtml }) {
   const kind = match[2];
   try {
     assertSafeId(courseId, 'courseId');
-    const text = kind === 'summary'
-      ? renderCourseSummaryMarkdown(store, courseId)
-      : renderCourseNotesMarkdown(store, courseId);
+    let text;
+    if (kind === 'summary') text = renderCourseSummaryMarkdown(store, courseId);
+    else if (kind === 'notes') text = renderCourseNotesMarkdown(store, courseId);
+    else text = renderCourseFlashcardsMarkdown(store, courseId);
     return {
       uri,
       mimeType: 'text/markdown',

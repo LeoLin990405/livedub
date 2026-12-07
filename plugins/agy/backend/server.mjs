@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeToolResult, runStdioMcpServer, ToolError } from './mcp-stdio.mjs';
-import { assertSafeId, PluginStore } from './store.mjs';
+import { assertSafeId, normalizeCourseProgress, PluginStore } from './store.mjs';
 import { importCourse } from './importer.mjs';
 import { exportMarkdown, exportObsidian } from './notes-export.mjs';
 import { pollLiveEvents, probeLiveStatus } from './engine-bridge.mjs';
@@ -102,6 +102,26 @@ function compareDueAsc(a, b) {
   return String(a?.id ?? '').localeCompare(String(b?.id ?? ''));
 }
 
+function formatActiveCourse(full) {
+  const progress = normalizeCourseProgress(full);
+  return {
+    id: full.id,
+    title: full.title,
+    source: full.source,
+    sourceType: full.sourceType,
+    ...(full.url ? { url: full.url } : {}),
+    langFrom: full.langFrom ?? 'en',
+    langTo: full.langTo ?? 'zh',
+    durationMs: full.durationMs ?? 0,
+    cueCount: Array.isArray(full.cues) ? full.cues.length : 0,
+    chapters: Array.isArray(full.chapters) ? full.chapters : [],
+    completedChapterCount: progress.completedChapterIds.length,
+    progress,
+    createdAt: full.createdAt,
+    updatedAt: full.updatedAt,
+  };
+}
+
 function maybeAutoExportObsidian(courseId) {
   const settings = store.getSettings();
   if (!settings.obsidian?.enabled || !settings.obsidian?.autoExport) return Promise.resolve(null);
@@ -112,7 +132,7 @@ function maybeAutoExportObsidian(courseId) {
 }
 
 const TOOLS = [
-  // ------------------------------------------------------------------ Model + App (7)
+  // ------------------------------------------------------------------ Model + App (8)
   {
     name: 'open_study_pane',
     description: 'Opens or updates the LiveDub study workspace UI in Antigravity side pane or global course library.',
@@ -193,7 +213,7 @@ const TOOLS = [
 
   {
     name: 'import_course',
-    description: 'Imports a course lecture from HTTP(S) URL, local SRT/VTT/JSONL/text file, or inline content, and auto-segments chapters.',
+    description: 'Imports a course lecture from HTTP(S) URL, local SRT/VTT/JSONL/text file, inline content, or live engine session, and auto-segments chapters.',
     _meta: MODEL_APP_META,
     inputSchema: {
       type: 'object',
@@ -202,8 +222,9 @@ const TOOLS = [
       properties: {
         source: { type: 'string', minLength: 1, maxLength: 2048 },
         title: { type: 'string', maxLength: 200 },
-        format: { type: 'string', enum: ['auto', 'url', 'srt', 'vtt', 'jsonl', 'text'], default: 'auto' },
+        format: { type: 'string', enum: ['auto', 'url', 'srt', 'vtt', 'jsonl', 'text', 'live'], default: 'auto' },
         content: { type: 'string', maxLength: 5_242_880 },
+        lastSec: { type: 'number', minimum: 1, maximum: 3600 },
         langFrom: { type: 'string', pattern: LANG_PATTERN },
         langTo: { type: 'string', pattern: LANG_PATTERN },
       },
@@ -555,7 +576,33 @@ const TOOLS = [
     },
   },
 
-  // ------------------------------------------------------------------ App-Only (7)
+  {
+    name: 'search_study_library',
+    description: 'Searches across courses, cues (src/dst/ocr), notes, flashcards, and glossary entries with a compact <= 64 KiB result.',
+    _meta: MODEL_APP_META,
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['query'],
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: 200 },
+        scope: { type: 'string', enum: ['all', 'cues', 'notes', 'glossary', 'cards'], default: 'all' },
+        courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+      },
+    },
+    handler: async (args) => {
+      const res = store.searchLibrary({
+        query: args.query,
+        scope: args.scope ?? 'all',
+        courseId: args.courseId ?? null,
+        limit: args.limit ?? 20,
+      });
+      return makeToolResult(res);
+    },
+  },
+
+  // ------------------------------------------------------------------ App-Only (8)
   {
     name: 'app_get_bootstrap',
     description: 'Hydrates full workspace metadata, chapters, notes, glossary, flashcard summary, settings, and live status for the UI.',
@@ -575,37 +622,11 @@ const TOOLS = [
       if (args.courseId !== undefined) {
         const full = store.getCourse(args.courseId);
         activeCourseId = full.id;
-        activeCourse = {
-          id: full.id,
-          title: full.title,
-          source: full.source,
-          sourceType: full.sourceType,
-          ...(full.url ? { url: full.url } : {}),
-          langFrom: full.langFrom ?? 'en',
-          langTo: full.langTo ?? 'zh',
-          durationMs: full.durationMs ?? 0,
-          cueCount: Array.isArray(full.cues) ? full.cues.length : 0,
-          chapters: Array.isArray(full.chapters) ? full.chapters : [],
-          createdAt: full.createdAt,
-          updatedAt: full.updatedAt,
-        };
+        activeCourse = formatActiveCourse(full);
       } else if (courses.length > 0) {
         const full = store.getCourse(courses[0].id);
         activeCourseId = full.id;
-        activeCourse = {
-          id: full.id,
-          title: full.title,
-          source: full.source,
-          sourceType: full.sourceType,
-          ...(full.url ? { url: full.url } : {}),
-          langFrom: full.langFrom ?? 'en',
-          langTo: full.langTo ?? 'zh',
-          durationMs: full.durationMs ?? 0,
-          cueCount: Array.isArray(full.cues) ? full.cues.length : 0,
-          chapters: Array.isArray(full.chapters) ? full.chapters : [],
-          createdAt: full.createdAt,
-          updatedAt: full.updatedAt,
-        };
+        activeCourse = formatActiveCourse(full);
       }
 
       const notes = activeCourseId
@@ -823,6 +844,59 @@ const TOOLS = [
       }
       const res = await pollLiveEvents(settings.engineUrl, { sinceSeq });
       return makeToolResult(res);
+    },
+  },
+
+  {
+    name: 'app_manage_course',
+    description: 'Renames, deletes (cascading notes/flashcards/course glossary), updates chapters, or persists study mastery progress.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action', 'courseId'],
+      properties: {
+        action: { type: 'string', enum: ['rename', 'delete', 'update_chapter', 'set_progress'] },
+        courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        chapterId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        summary: { type: 'string', maxLength: 2000 },
+        completedChapterIds: {
+          type: 'array',
+          maxItems: 500,
+          items: { type: 'string', pattern: SAFE_ID_PATTERN },
+        },
+        lastCueId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        lastMs: { type: 'integer', minimum: 0 },
+      },
+    },
+    handler: async (args) => {
+      const action = args.action;
+      if (action === 'rename') {
+        const res = await store.renameCourse(args.courseId, args.title);
+        return makeToolResult(res);
+      }
+      if (action === 'delete') {
+        const res = await store.deleteCourse(args.courseId);
+        return makeToolResult(res);
+      }
+      if (action === 'update_chapter') {
+        const res = await store.updateChapter(args.courseId, {
+          chapterId: args.chapterId,
+          title: args.title,
+          summary: args.summary,
+        });
+        return makeToolResult(res);
+      }
+      if (action === 'set_progress') {
+        const res = await store.setCourseProgress(args.courseId, {
+          lastMs: args.lastMs,
+          lastCueId: args.lastCueId,
+          completedChapterIds: args.completedChapterIds,
+        });
+        return makeToolResult(res);
+      }
+      throw new ToolError('INVALID_INPUT', `不支持的课程操作：${String(action)}`);
     },
   },
 ];

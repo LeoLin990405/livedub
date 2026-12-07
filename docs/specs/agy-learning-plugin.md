@@ -1250,3 +1250,102 @@ Exposes spaced-repetition flashcard CRUD, Leitner review, and cross-course due a
 | AB-11 | `manage_flashcards` missing / cross-course `due` & 64 KiB cap | `manage_flashcards` supports `upsert`, `list`, `review` (Leitner box 1..5), `delete`, cross-course `due` aggregation sorted by `nextReviewAt` asc with `courseId`+`courseTitle`, course-scoped `due` (`COURSE_NOT_FOUND` if missing), and enforces `<= 65,536` bytes `CallToolResult`. |
 | AB-12 | `resources/templates/list` and dynamic `livedub://` resources missing | `resources/templates/list` returns both URI templates; `resources/list` returns `ui://livedub/study.html` plus dynamic `summary` & `notes` for persisted courses; `resources/read` renders Markdown and returns `-32602` on missing course or invalid URI. |
 | AB-13 | `capabilities.prompts`, `prompts/list`, `prompts/get` missing | `initialize` advertises `capabilities.prompts: { listChanged: false }`; `prompts/list` returns 4 prompts; `prompts/get` injects real course cues/chapter context for all 4 prompts and returns `-32602` for unknown prompt or missing course. |
+
+---
+
+## 7. v1.2 Deep Iteration Addendum
+
+This addendum extends §1–§6 with live-to-course capture (`import_course` `format: "live"`), cross-library full-text search (`search_study_library`), app-side course & mastery management (`app_manage_course` + course `progress`), and a flashcards dynamic resource template (`livedub://course/{courseId}/flashcards`). All §1–§6 invariants (zero root runtime dependencies, zero external npm imports in `plugins/agy/backend/*.mjs`, `<= 64 KiB` model-visible `CallToolResult` cap, atomic `${PLUGIN_DATA}` persistence, and `visibility` separation) remain unchanged.
+
+### 7.1 Live-to-Course Capture (`import_course` `format: "live"`)
+
+Extends `import_course` (`plugins/agy/backend/importer.mjs` & `server.mjs`):
+
+- **Schema Additions**:
+  - `format`: `["auto", "url", "srt", "vtt", "jsonl", "text", "live"]` (default `"auto"`).
+  - `lastSec`: optional `number` (`minimum: 1`, `maximum: 3600`) filtering recent live events from the running engine.
+- **Trigger**: `format === "live"`, OR `source === "live"` with `format === "auto"`.
+- **Behavior**:
+  1. Probes `settings.engineUrl` via `probeLiveStatus(settings.engineUrl, { lastSec: args.lastSec ?? 3600, fetchImpl: options.fetch })`.
+  2. If `!status.engineOnline`: throws `ToolError('ENGINE_OFFLINE', 'LiveDub 实时引擎未运行，无法保存直播字幕。', '先启动 LiveDub 引擎（npm start）并确认连接正常。')`.
+  3. Pairs `segment` events (`id`, `t0Ms`, `t1Ms`, `text`) with matching final `translation` events (`id`, `text`, `final === true`) and attaches the nearest `visual-context` / `visual_context` OCR text (if present); sorts cues ascending by `t0Ms`.
+  4. If 0 cues are parsed: throws `ToolError('PARSE_FAILED', '当前实时会话尚无已识别的字幕片段可保存。')`.
+  5. Auto-segments chapters (`segmentChapters`), defaults omitted `title` to `"LiveDub 实时课程 <YYYY-MM-DD HH:mm>"`, includes a timestamp in the `courseId` seed when `source === "live"`, persists the course with `sourceType: "live"`, and returns the standard `import_course` summary (`ok: true`, `courseId`, `title`, `sourceType: "live"`, `cueCount`, `chapterCount`, `durationMs`, `warnings`).
+
+### 7.2 Model+App Tool #8: `search_study_library`
+
+- **`_meta`**: `{ "ui": { "visibility": ["model", "app"] } }`
+- **Size Budget**: Subject to `mcp-stdio.mjs` `<= 64 KiB` (`65,536` bytes) `CallToolResult` cap (`'results'` added to `arrayKeys` in `enforceCallToolResultCap`).
+- **Input Schema** (`additionalProperties: false`, `required: ["query"]`):
+  ```json
+  {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["query"],
+    "properties": {
+      "query": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "scope": { "type": "string", "enum": ["all", "cues", "notes", "glossary", "cards"], "default": "all" },
+      "courseId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
+    }
+  }
+  ```
+- **Behavior & Output**:
+  - If `courseId` is provided, validates existence (`COURSE_NOT_FOUND` if missing) and restricts search to that course; otherwise searches all persisted courses (plus `glossary.global`).
+  - Case-insensitive substring search across:
+    - `cues`: `src`, `dst`, `ocr`
+    - `notes`: `title`, `body`, `tags`, `quotes[].src` / `quotes[].dst`
+    - `cards`: `front`, `back`
+    - `glossary`: `src`, `dst`, `note`
+  - Returns `{ ok: true, query, scope, totalHits, results: [{ type: "cue"|"note"|"card"|"glossary", courseId, courseTitle, id?, tMs?, title?, snippet, matchField }], truncated: false }`.
+
+### 7.3 App-Only Tool #8: `app_manage_course` & Course Mastery Progress
+
+- **`_meta`**: `{ "ui": { "visibility": ["app"] } }`
+- **Input Schema** (`additionalProperties: false`, `required: ["action", "courseId"]`):
+  ```json
+  {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["action", "courseId"],
+    "properties": {
+      "action": { "type": "string", "enum": ["rename", "delete", "update_chapter", "set_progress"] },
+      "courseId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
+      "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "chapterId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
+      "summary": { "type": "string", "maxLength": 2000 },
+      "completedChapterIds": {
+        "type": "array",
+        "maxItems": 500,
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" }
+      },
+      "lastCueId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
+      "lastMs": { "type": "integer", "minimum": 0 }
+    }
+  }
+  ```
+- **Action Semantics**:
+  - `rename`: validates non-empty trimmed `title` (`1..200`), updates `course.title` and `updatedAt` in `courses/<courseId>.json`; returns `{ ok: true, action: "rename", courseId, title }`.
+  - `delete`: atomically deletes `courses/<courseId>.json`, `notes/<courseId>.json`, `flashcards/<courseId>.json`, and removes `glossary.byCourse[courseId]`; returns `{ ok: true, action: "delete", deleted: true, courseId }`.
+  - `update_chapter`: requires `chapterId` (`INVALID_INPUT` if missing from `course.chapters`), updates chapter `title` (`1..200`) and/or `summary` (`<= 2000`); returns `{ ok: true, action: "update_chapter", courseId, chapter }`.
+  - `set_progress`: updates `course.progress = { lastMs, lastCueId?, completedChapterIds, updatedAt }` where `completedChapterIds` is deduplicated and filtered to valid chapter IDs from `course.chapters`; persisted in `courses/<courseId>.json`; returns `{ ok: true, action: "set_progress", courseId, progress }`.
+- **Summary & Bootstrap Exposure**:
+  - `listCoursesSummary()` and `app_get_bootstrap`'s `activeCourse` both include `progress` and `completedChapterCount`.
+
+### 7.4 Dynamic Resource Template #3: `livedub://course/{courseId}/flashcards`
+
+- **`resources/templates/list`** adds:
+  - `{ "uriTemplate": "livedub://course/{courseId}/flashcards", "name": "Course Flashcards (Markdown)", "mimeType": "text/markdown" }`
+- **`resources/list`** emits `livedub://course/<id>/flashcards` (`mimeType: "text/markdown"`) alongside `summary` and `notes` for up to 50 recent courses.
+- **`resources/read`** renders the Leitner flashcard deck (box summary + front/back cards) as `text/markdown`, returning `-32602` when `courseId` is invalid or missing.
+
+### 7.5 v1.2 Backend Acceptance Matrix (`tests/agy-backend.test.mjs`)
+
+| ID | Red Test Case (Fail Before) | Green Verification Criteria |
+|---|---|---|
+| AB-03 (v1.2) | Tool manifest has 14 tools (7+7) | `tools/list` exposes exact 8 model+app tools (`+ search_study_library`) and 8 app-only tools (`+ app_manage_course`), 16 total. |
+| AB-12 (v1.2) | `resources/templates/list` has 2 templates | `resources/templates/list` returns 3 templates (`summary`, `notes`, `flashcards`). |
+| AB-14 | `import_course` `format: "live"` missing | Live import pairs `segment` + final `translation` + nearest `visual-context`/`visual_context` OCR into `sourceType: "live"` course; offline engine -> `ENGINE_OFFLINE`, 0 segments -> `PARSE_FAILED`. |
+| AB-15 | `search_study_library` missing | Searches across courses & scopes (`all`, `cues`, `notes`, `glossary`, `cards`), validates `COURSE_NOT_FOUND`, and enforces `<= 65,536` bytes `CallToolResult` cap. |
+| AB-16 | `app_manage_course` missing | Supports `rename`, `update_chapter`, `set_progress` (persisted across reload and reflected in `listCoursesSummary`/`app_get_bootstrap`), and cascading `delete`. |
+| AB-17 | `livedub://course/<id>/flashcards` resource missing | `resources/list` & `resources/read` serve Leitner flashcard deck Markdown and return `-32602` on missing course. |

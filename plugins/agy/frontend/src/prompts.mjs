@@ -122,3 +122,32 @@ export function buildStudyPrompt(presetId, { course, cues, focusMs = 0, matchedG
     : `[LiveDub 课程上下文]\n课程: ${course?.title || '未命名课程'} (${course?.id || 'unknown'})\n时间点: ${formatTimeMs(focusMs)}`;
   return `${preset.prefix}\n\n${excerpt}`;
 }
+
+export function buildLiveSummaryPrompt(pairedItems = []) {
+  const list = Array.isArray(pairedItems) ? pairedItems.filter(Boolean).slice(-30) : [];
+  if (list.length === 0) {
+    return '请帮我总结 LiveDub 实时同传刚才讲的核心内容与关键术语（当前面板尚未捕获到字幕片段，请先调用 get_live_status 获取最近直播事件后再总结）。';
+  }
+  const lines = [
+    '请总结以下 LiveDub 实时同传刚才讲的核心内容、关键概念与易错点（如包含画面 OCR 请一并结合解释）：',
+    '',
+    '[LiveDub 实时同传片段]',
+  ];
+  for (const item of list) {
+    const stamp = formatTimeMs(item.t0Ms ?? 0);
+    const src = String(item.src || '').trim();
+    const dst = String(item.dst || '').trim();
+    const ocr = String(item.ocr || '').trim();
+    const parts = [];
+    if (src && dst) {
+      parts.push(`- [${stamp}] EN: ${src} | ZH: ${dst}`);
+    } else if (src || dst) {
+      parts.push(`- [${stamp}] ${src || dst}`);
+    }
+    if (ocr) {
+      parts.push(`  (OCR: ${ocr})`);
+    }
+    if (parts.length > 0) lines.push(...parts);
+  }
+  return lines.join('\n');
+}

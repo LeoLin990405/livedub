@@ -35,10 +35,11 @@
   macOS 悬浮窗无法静音系统音频，因此原声会与配音同时存在。
 - **四种采集入口。** Chrome 扩展处理标签页声音，本地工作台处理文件与课程页，macOS 悬浮窗处理系统音频，
   批处理负责离线成片。
-- **Antigravity（`agy`）学习插件。** 零依赖 Node ESM Stdio MCP 服务端（14 个工具、`livedub://`
-  Markdown 资源、4 个 MCP Prompts）、隔离构建的单文件 MCP App UI（`aux_pane` + `global`），
-  以及 4 套学习 Skill（`livedub-study`、`livedub-code-along`、`livedub-recall-review`、
-  `livedub-live-companion`），同时加固了引擎 Origin/SSRF/WS 与音频缓冲边界。
+- **Antigravity（`agy`）学习插件。** 零依赖 Node ESM Stdio MCP 服务端（16 个工具、3 类 `livedub://`
+  Markdown 资源模板、4 个 MCP Prompts）、隔离构建的单文件 MCP App UI（`aux_pane` + `global`，
+  支持实时双语配对视图、章节掌握进度与快捷键），以及 4 套学习 Skill（`livedub-study`、
+  `livedub-code-along`、`livedub-recall-review`、`livedub-live-companion`），同时加固了引擎
+  Origin/SSRF/WS/缓冲边界并打通端到端追赶倍速 `rate` 播放。
 - **学习笔记。** 笔记包含视频时间戳、双语句对、截图与代码块，可导出 Markdown 与课程大纲；三端 UI 和 CLI
   都能记录。
 - **图文笔记与章节。** 关键帧采样加本地 macOS Vision OCR（可选 VLM）生成图文笔记；章节模式按字幕停顿与
@@ -139,7 +140,7 @@ open apps/macos/build/livedub.app
 | **macOS 悬浮窗** | `bash scripts/build-macos.sh` | 通过 ScreenCaptureKit 抓系统音频（显示器混音），置顶双语浮层与中文配音 |
 | **离线批处理** | `npm run batch` | 烧录双语字幕、混入配音，输出 SRT/JSONL/metrics |
 | **笔记 CLI** | `npm run note -- "..."` | 记录带时间戳的快捷笔记；引擎离线时写入 `data/notes/` |
-| **Antigravity (`agy`) 插件** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App 学习工作区（`aux_pane` + `global`）、14 个 MCP 工具、`livedub://` 资源、4 个 Prompts、4 套 Skills、可选实时伴学观察 |
+| **Antigravity (`agy`) 插件** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App 学习工作区（`aux_pane` + `global`）、16 个 MCP 工具、3 类 `livedub://` 模板、4 个 Prompts、4 套 Skills、直播转存课程 |
 
 | 档位 | 命令 | ASR 后端 | 仓库实测 e2e |
 |---|---|---|---|
@@ -198,20 +199,24 @@ open apps/macos/build/livedub.app
 采用前后端物理隔离的 Antigravity 客户端伴学工作区（完整 SDD 规范见
 [`docs/specs/agy-learning-plugin.md`](docs/specs/agy-learning-plugin.md)）：
 
-- **零依赖 Stdio MCP 后端（`plugins/agy/backend/`）。** 提供 `7` 个模型+UI 工具（`open_study_pane`、
-  `import_course`、`get_lecture_context`、`manage_study_notes`、`manage_glossary`、`manage_flashcards`、
-  `get_live_status`，序列化结果严格 `<= 64 KiB`）、`7` 个仅 UI 工具（`app_get_bootstrap`、
-  `app_list_cues`、`app_save_note`、`app_delete_note`、`app_save_settings`、`app_manage_flashcards`、
-  `app_poll_live`）、`livedub://course/{courseId}/summary` 与 `/notes` 动态 Markdown 资源模板，以及
+- **零依赖 Stdio MCP 后端（`plugins/agy/backend/`）。** 提供 `8` 个模型+UI 工具（`open_study_pane`、
+  支持 `format: "live"` 直播转存的 `import_course`、`get_lecture_context`、`manage_study_notes`、
+  `manage_glossary`、`manage_flashcards`、`get_live_status`、`search_study_library`，序列化结果严格
+  `<= 64 KiB`）、`8` 个仅 UI 工具（`app_get_bootstrap`、`app_list_cues`、`app_save_note`、
+  `app_delete_note`、`app_save_settings`、`app_manage_flashcards`、`app_poll_live`、`app_manage_course`）、
+  `3` 个动态 `livedub://course/{courseId}/summary`、`/notes` 与 `/flashcards` Markdown 资源模板，以及
   `4` 个结合课程上下文的 MCP Prompts（`feynman_explain`、`code_along_exercise`、`recall_quiz_3q`、
   `chapter_synthesis`）；全部状态原子持久化在 `${PLUGIN_DATA}`（不用 `localStorage`）。
 - **隔离单文件 MCP App 前端（`plugins/agy/frontend/` → `plugins/agy/ui/study.html`）。** 基于
   `@modelcontextprotocol/ext-apps` 与 `esbuild` 独立打包（根 `package.json` 仍保持零依赖），零
   `connectDomains`（UI↔后端全部走 `app.callServerTool()`），勾选字幕通过
-  `app.updateModelContext()` 同时附着字幕摘录与 `resource_link` 上下文标签。
-- **4 套渐进式学习 Skill（`plugins/agy/skills/`）。** `livedub-study`（课程导入、费曼精讲、笔记与
+  `app.updateModelContext()` 同时附着字幕摘录与 `resource_link` 上下文标签，并支持直播双语配对卡片、
+  一键「保存直播为课程」与「问 Agent 刚才讲了什么」、章节掌握进度条与完成切换、课程内联重命名与两步确认删除、
+  笔记时间戳点击跳回字幕，以及键盘快捷键（闪卡页 `Space`/`Enter`/`1`/`2`/`3`、字幕页 `/` 或 `⌘/Ctrl+K` 聚焦搜索）。
+- **4 套渐进式学习 Skill（`plugins/agy/skills/`）。** `livedub-study`（课程导入、跨库检索、费曼精讲、笔记与
   Obsidian）、`livedub-code-along`（3 步工作区代码练习）、`livedub-recall-review`（Leitner
-  间隔复习 + 3 题检验）、`livedub-live-companion`（通过 `GET /api/live/events` 实时同传伴学与术语固化）。
+  间隔复习、`flashcards` 资源与 3 题检验）、`livedub-live-companion`（通过 `GET /api/live/events`
+  实时同传伴学、术语固化与 `import_course` `format: "live"` 直播转课程）。
 
 ```sh
 # 直接安装预构建自包含插件到 ~/.gemini/config/plugins/livedub/（无需安装 npm 依赖）
@@ -289,7 +294,8 @@ livedub 是面向教学视频的本地工具。它不提供账号体系、云存
   弱网时建议关闭配音，只保留字幕。
 - **笔记同步与本地安全。** Obsidian 同步是单向导出；除非用户把 `data/notes/` 放进自己的同步盘，笔记只在本机。
   HTTP `/api/*` 与 `/health` 校验 `Origin` 白名单（非白名单返回 `403`），网页解析拦截 IPv4/IPv6
-  SSRF 网段，`stream-cloud` 对 PCM 缓冲设滑动窗口上限，并通过只读 `GET /api/live/events` 暴露实时事件环。
+  SSRF 网段，`stream-cloud` 对 PCM 缓冲设滑动窗口上限，通过只读 `GET /api/live/events` 暴露实时事件环，
+  且配音调度会将追赶倍速 `rate` 透传到工作台与 Chrome 扩展 `playbackRate` 端到端生效。
 
 路线图：
 

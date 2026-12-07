@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { ToolError } from './mcp-stdio.mjs';
 import { collectPage, cleanCueText, PageParseError, parseSessionJsonl } from './shared-imports.mjs';
 import { LANG_TAG_RE } from './store.mjs';
+import { probeLiveStatus } from './engine-bridge.mjs';
 
 const MAX_LOCAL_FILE_BYTES = 5 * 1024 * 1024;
 const LOCAL_CUE_CAP = 10_000;
@@ -196,15 +197,107 @@ export function segmentChapters(cues) {
   return chapters;
 }
 
+function formatDefaultLiveTitle(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const y = date.getFullYear();
+  const m = pad(date.getMonth() + 1);
+  const d = pad(date.getDate());
+  const hh = pad(date.getHours());
+  const mm = pad(date.getMinutes());
+  return `LiveDub 实时课程 ${y}-${m}-${d} ${hh}:${mm}`;
+}
+
+function findNearestVisualText(seg, visuals) {
+  if (!Array.isArray(visuals) || visuals.length === 0) return '';
+  const sameSession = seg.sessionId ? visuals.filter((v) => v.sessionId === seg.sessionId) : [];
+  const pool = sameSession.length > 0 ? sameSession : visuals;
+  let best = null;
+  let bestDist = Infinity;
+  for (const vis of pool) {
+    let dist;
+    if (seg.ts > 0 && vis.ts > 0) {
+      dist = Math.abs(vis.ts - seg.ts);
+    } else if (vis.tMs != null) {
+      dist = Math.abs(vis.tMs - seg.t0Ms);
+    } else {
+      dist = Math.abs((vis.seq ?? 0) - (seg.seq ?? 0));
+    }
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = vis;
+    }
+  }
+  return best?.text ?? '';
+}
+
+function parseLiveEventsToCues(events) {
+  if (!Array.isArray(events) || events.length === 0) return [];
+  const segments = new Map();
+  const translations = new Map();
+  const visuals = [];
+
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev || typeof ev !== 'object') continue;
+    if (ev.type === 'segment') {
+      const id = ev.id != null ? String(ev.id) : `seg-idx-${i}`;
+      const t0Ms = Math.max(0, Math.round(Number(ev.t0Ms) || 0));
+      const rawT1 = Math.round(Number(ev.t1Ms) || t0Ms + 1);
+      const t1Ms = rawT1 >= t0Ms ? rawT1 : t0Ms;
+      segments.set(id, {
+        id,
+        t0Ms,
+        t1Ms,
+        text: cleanCueText(ev.text ?? ''),
+        ts: Number.isFinite(Number(ev.ts)) ? Number(ev.ts) : 0,
+        seq: Number.isFinite(Number(ev.seq)) ? Number(ev.seq) : i,
+        sessionId: String(ev.sessionId ?? ''),
+      });
+    } else if (ev.type === 'translation' && ev.final === true && ev.id != null) {
+      const txt = cleanCueText(ev.text ?? '');
+      if (txt) translations.set(String(ev.id), txt);
+    } else if (ev.type === 'visual-context' || ev.type === 'visual_context') {
+      const text = typeof ev.text === 'string' ? ev.text.trim().slice(0, 2000) : '';
+      if (!text) continue;
+      const rawTMs = ev.tMs ?? ev.t0Ms ?? ev.atMs;
+      visuals.push({
+        text,
+        ts: Number.isFinite(Number(ev.ts)) ? Number(ev.ts) : 0,
+        tMs: Number.isFinite(Number(rawTMs)) ? Number(rawTMs) : null,
+        seq: Number.isFinite(Number(ev.seq)) ? Number(ev.seq) : i,
+        sessionId: String(ev.sessionId ?? ''),
+      });
+    }
+  }
+
+  const cues = [];
+  for (const seg of segments.values()) {
+    const src = seg.text;
+    const dst = translations.get(seg.id) ?? '';
+    if (!src && !dst) continue;
+    const ocr = findNearestVisualText(seg, visuals);
+    cues.push({
+      t0Ms: seg.t0Ms,
+      t1Ms: seg.t1Ms,
+      src,
+      dst,
+      ...(ocr ? { ocr } : {}),
+    });
+  }
+  cues.sort((a, b) => a.t0Ms - b.t0Ms);
+  return cues.slice(0, LOCAL_CUE_CAP);
+}
+
 function resolveFormat(source, format, content) {
   const fmt = format ?? 'auto';
-  if (!['auto', 'url', 'srt', 'vtt', 'jsonl', 'text'].includes(fmt)) {
+  if (!['auto', 'url', 'srt', 'vtt', 'jsonl', 'text', 'live'].includes(fmt)) {
     throw new ToolError('INVALID_INPUT', `不支持的格式：${fmt}`);
   }
   if (fmt !== 'auto') return fmt;
 
   const trimmed = String(source ?? '').trim();
   if (content == null) {
+    if (trimmed === 'live') return 'live';
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return 'url';
     if (/^(?:data|javascript|blob):/i.test(trimmed)) {
       throw new ToolError('INVALID_INPUT', '只支持 http(s) 地址或本地文件');
@@ -298,6 +391,12 @@ export async function importCourse(store, args, options = {}) {
   if (args?.content !== undefined && (typeof args.content !== 'string' || Buffer.byteLength(args.content, 'utf8') > MAX_LOCAL_FILE_BYTES)) {
     throw new ToolError('INVALID_INPUT', 'content 必须为 <= 5 MiB 的字符串');
   }
+  if (args?.lastSec !== undefined) {
+    const ls = Number(args.lastSec);
+    if (!Number.isFinite(ls) || ls < 1 || ls > 3600) {
+      throw new ToolError('INVALID_INPUT', 'lastSec 必须在 1..3600 之间');
+    }
+  }
 
   const settings = store.getSettings();
   const langFrom = args?.langFrom ?? settings.langFrom ?? 'en';
@@ -346,6 +445,25 @@ export async function importCourse(store, args, options = {}) {
         throw new ToolError('PARSE_FAILED', page.warning || '页面没有可导入的字幕或视频元数据。');
       }
     }
+  } else if (format === 'live') {
+    sourceType = 'live';
+    const lastSec = args?.lastSec !== undefined ? Number(args.lastSec) : 3600;
+    const status = await probeLiveStatus(settings.engineUrl, {
+      lastSec,
+      ...(options.fetch ? { fetchImpl: options.fetch } : {}),
+    });
+    if (!status.engineOnline) {
+      throw new ToolError(
+        'ENGINE_OFFLINE',
+        'LiveDub 实时引擎未运行，无法保存直播字幕。',
+        '先启动 LiveDub 引擎（npm start）并确认连接正常。',
+      );
+    }
+    rawCues = parseLiveEventsToCues(status.recentEvents);
+    if (rawCues.length === 0) {
+      throw new ToolError('PARSE_FAILED', '当前实时会话尚无已识别的字幕片段可保存。');
+    }
+    inferredTitle = formatDefaultLiveTitle();
   } else {
     const rawText = args?.content != null ? args.content : readLocalSourceFile(source);
     if (format === 'srt' || format === 'vtt') {
@@ -388,7 +506,10 @@ export async function importCourse(store, args, options = {}) {
   const chapters = segmentChapters(cues);
   const durationMs = cues.reduce((max, c) => Math.max(max, c.t1Ms), 0);
   const title = (args?.title?.trim() || inferredTitle || path.basename(source.split(/[?#]/, 1)[0]) || '未命名课程').slice(0, 200);
-  const courseId = makeCourseId(title, source);
+  const courseIdSeed = sourceType === 'live' && source === 'live'
+    ? `live-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`
+    : source;
+  const courseId = makeCourseId(title, courseIdSeed);
 
   const courseRecord = {
     version: 1,

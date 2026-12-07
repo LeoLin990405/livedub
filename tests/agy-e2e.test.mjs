@@ -240,9 +240,17 @@ test('E2E-01: install-agy-plugin.mjs stages a self-contained PLUGIN_ROOT outside
     'lib/studio/session-parse.mjs',
     'ui/study.html',
   ];
+  assert.equal(expectedFiles.length, 22, 'expected 22 staged plugin files');
   for (const rel of expectedFiles) {
     assert.ok(fs.existsSync(path.join(stagedRoot, rel)), `missing staged file: ${rel}`);
   }
+  const stagedSkillDirs = fs.readdirSync(path.join(stagedRoot, 'skills')).sort();
+  assert.deepEqual(stagedSkillDirs, [
+    'livedub-code-along',
+    'livedub-live-companion',
+    'livedub-recall-review',
+    'livedub-study',
+  ]);
 
   const pluginJson = JSON.parse(fs.readFileSync(path.join(stagedRoot, 'plugin.json'), 'utf8'));
   assert.equal(pluginJson.name, 'livedub');
@@ -290,10 +298,10 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     const client = await connectStagedClient(stagedRoot, dataDir, outsideCwd);
     t.after(() => client.close());
 
-    // 1. tools/list contract (7 model+app + 7 app-only = 14 tools)
+    // 1. tools/list contract (8 model+app + 8 app-only = 16 tools)
     const toolsRes = await client.request('tools/list');
     const tools = toolsRes.result?.tools ?? [];
-    assert.equal(tools.length, 14, `expected 14 tools, got ${tools.length}`);
+    assert.equal(tools.length, 16, `expected 16 tools, got ${tools.length}`);
 
     const modelTools = tools.filter((tool) => tool._meta?.ui?.visibility?.includes('model'));
     const appOnlyTools = tools.filter(
@@ -309,6 +317,7 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
         'manage_glossary',
         'manage_study_notes',
         'open_study_pane',
+        'search_study_library',
       ],
     );
     assert.deepEqual(
@@ -317,6 +326,7 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
         'app_delete_note',
         'app_get_bootstrap',
         'app_list_cues',
+        'app_manage_course',
         'app_manage_flashcards',
         'app_poll_live',
         'app_save_note',
@@ -331,10 +341,10 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
       { type: 'global', title: 'LiveDub 课程库' },
     ]);
 
-    // 2. resources/read UI bundle + resources/templates/list + prompts/list
+    // 2. resources/read UI bundle + resources/templates/list (3 templates) + prompts/list (4 prompts)
     const tplRes = await client.request('resources/templates/list');
     const templates = tplRes.result?.resourceTemplates ?? [];
-    assert.equal(templates.length, 2, `expected 2 resource templates, got ${templates.length}`);
+    assert.equal(templates.length, 3, `expected 3 resource templates, got ${templates.length}`);
     assert.ok(
       templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/summary' && tpl.mimeType === 'text/markdown'),
       'missing summary URI template',
@@ -342,6 +352,10 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     assert.ok(
       templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/notes' && tpl.mimeType === 'text/markdown'),
       'missing notes URI template',
+    );
+    assert.ok(
+      templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/flashcards' && tpl.mimeType === 'text/markdown'),
+      'missing flashcards URI template',
     );
 
     const promptsListRes = await client.request('prompts/list');
@@ -540,8 +554,10 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     assert.ok(dynUris.includes('ui://livedub/study.html'));
     assert.ok(dynUris.includes(`livedub://course/${srtCourseId}/summary`));
     assert.ok(dynUris.includes(`livedub://course/${srtCourseId}/notes`));
+    assert.ok(dynUris.includes(`livedub://course/${srtCourseId}/flashcards`));
     assert.ok(dynUris.includes(`livedub://course/${jsonlCourseId}/summary`));
     assert.ok(dynUris.includes(`livedub://course/${jsonlCourseId}/notes`));
+    assert.ok(dynUris.includes(`livedub://course/${jsonlCourseId}/flashcards`));
 
     const summaryRead = await client.request('resources/read', { uri: `livedub://course/${srtCourseId}/summary` });
     assert.equal(summaryRead.result?.contents?.[0]?.mimeType, 'text/markdown');
@@ -552,6 +568,14 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     assert.equal(notesRead.result?.contents?.[0]?.mimeType, 'text/markdown');
     assert.match(notesRead.result.contents[0].text, /Gradient Direction Note/);
     assert.match(notesRead.result.contents[0].text, /沿着负梯度方向迭代更新参数/);
+
+    const flashcardsRead = await client.request('resources/read', { uri: `livedub://course/${srtCourseId}/flashcards` });
+    assert.equal(flashcardsRead.result?.contents?.[0]?.mimeType, 'text/markdown');
+    assert.match(flashcardsRead.result.contents[0].text, /Gradient Descent Demo SRT/);
+    assert.match(flashcardsRead.result.contents[0].text, /Box 1/i);
+    assert.match(flashcardsRead.result.contents[0].text, /Box 2/i);
+    assert.match(flashcardsRead.result.contents[0].text, /为什么梯度下降要沿负梯度方向走/);
+    assert.match(flashcardsRead.result.contents[0].text, /学习率过大有什么后果/);
 
     const pFeynman = await client.request('prompts/get', {
       name: 'feynman_explain',
@@ -628,6 +652,10 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     const summaryAfter = await client2.request('resources/read', { uri: `livedub://course/${srtCourseId}/summary` });
     assert.match(summaryAfter.result?.contents?.[0]?.text, /Gradient Descent Demo SRT/);
 
+    const flashcardsAfter = await client2.request('resources/read', { uri: `livedub://course/${srtCourseId}/flashcards` });
+    assert.equal(flashcardsAfter.result?.contents?.[0]?.mimeType, 'text/markdown');
+    assert.match(flashcardsAfter.result?.contents?.[0]?.text, /为什么梯度下降要沿负梯度方向走/);
+
     await client2.close();
   }
 });
@@ -693,18 +721,25 @@ test('E2E-04: staged MCP server connects to real engine/server.mjs and verifies 
   assert.equal(okOriginRes.headers['access-control-allow-origin'], 'http://127.0.0.1:8787');
   assert.match(String(okOriginRes.headers.vary ?? ''), /\bOrigin\b/i);
 
-  // 2. Establish WS session and push live events
+  // 2. Establish WS session and push live events (status + visual-context + segment + translation)
   const { socket, messages } = await connectWs(`ws://127.0.0.1:${srv.port}/ws`);
   t.after(() => socket.close(1000, 'done'));
   socket.send(JSON.stringify({ type: 'hello', protocol: 1, session: { source: 'e2e-test' } }));
   await waitFor(() => messages.some((m) => m?.type === 'ready'), 3000, 'ws ready');
 
   sessionEmit({ type: 'status', state: 'listening', tMs: 0 });
-  sessionEmit({ type: 'segment', id: 'seg-1', t0Ms: 0, t1Ms: 2500, text: 'Welcome to E2E live dub.' });
-  sessionEmit({ type: 'translation', id: 'seg-1', text: '欢迎来到端到端实时同传。', final: true });
+  socket.send(JSON.stringify({ type: 'visual-context', text: 'Slide 1: Attention Is All You Need', tMs: 500 }));
+  await waitFor(async () => {
+    const res = await httpRequest(srv.port, '/api/live/events?since=0');
+    return (res.json?.events ?? []).some((ev) => ev.type === 'visual-context');
+  }, 3000, 'visual-context recorded');
+  sessionEmit({ type: 'segment', id: 'seg-1', t0Ms: 0, t1Ms: 2500, text: 'Welcome to E2E live dub on attention.' });
+  sessionEmit({ type: 'translation', id: 'seg-1', text: '欢迎来到关于注意力机制的端到端实时同传。', final: true });
+  sessionEmit({ type: 'segment', id: 'seg-2', t0Ms: 306000, t1Ms: 309000, text: 'Multi-head attention projects queries and keys.' });
+  sessionEmit({ type: 'translation', id: 'seg-2', text: '多头注意力对查询和键进行投影。', final: true });
 
   // 3. Configure staged MCP server to point at ephemeral engine URL and query live status/events
-  const client = await connectStagedClient(stagedRoot, dataDir, outsideCwd);
+  let client = await connectStagedClient(stagedRoot, dataDir, outsideCwd);
   t.after(() => client.close());
 
   const saveRes = await client.callTool('app_save_settings', {
@@ -715,19 +750,142 @@ test('E2E-04: staged MCP server connects to real engine/server.mjs and verifies 
   const liveStatus = await client.callTool('get_live_status', { lastSec: 60 });
   assert.equal(liveStatus.structuredContent.engineOnline, true);
   assert.equal(liveStatus.structuredContent.activeSessions, 1);
-  assert.equal(liveStatus.structuredContent.recentEvents.length, 3);
+  assert.equal(liveStatus.structuredContent.recentEvents.length, 6);
   assert.deepEqual(
     liveStatus.structuredContent.recentEvents.map((ev) => ev.type),
-    ['status', 'segment', 'translation'],
+    ['status', 'visual-context', 'segment', 'translation', 'segment', 'translation'],
   );
 
   const poll1 = await client.callTool('app_poll_live', { sinceSeq: 0 });
   assert.equal(poll1.structuredContent.online, true);
   assert.equal(poll1.structuredContent.activeSessions, 1);
-  assert.equal(poll1.structuredContent.events.length, 3);
-  assert.equal(poll1.structuredContent.latestSeq, 3);
+  assert.equal(poll1.structuredContent.events.length, 6);
+  assert.equal(poll1.structuredContent.latestSeq, 6);
 
   const poll2 = await client.callTool('app_poll_live', { sinceSeq: poll1.structuredContent.latestSeq });
   assert.equal(poll2.structuredContent.online, true);
   assert.deepEqual(poll2.structuredContent.events, []);
+
+  // 4. Live-to-course capture via import_course(source: "live", format: "live")
+  const liveImport = await client.callTool('import_course', {
+    source: 'live',
+    format: 'live',
+    title: 'Live E2E Session',
+  });
+  assert.equal(liveImport.isError, undefined);
+  assert.equal(liveImport.structuredContent.ok, true);
+  assert.equal(liveImport.structuredContent.sourceType, 'live');
+  assert.equal(liveImport.structuredContent.title, 'Live E2E Session');
+  assert.equal(liveImport.structuredContent.cueCount, 2);
+  assert.equal(liveImport.structuredContent.chapterCount, 2);
+  const liveCourseId = liveImport.structuredContent.courseId;
+
+  const liveBoot = await client.callTool('app_get_bootstrap', { courseId: liveCourseId });
+  assert.equal(liveBoot.structuredContent.activeCourse.sourceType, 'live');
+  assert.equal(liveBoot.structuredContent.activeCourse.chapters.length, 2);
+
+  const liveCues = await client.callTool('app_list_cues', { courseId: liveCourseId, offset: 0, limit: 10 });
+  assert.equal(liveCues.structuredContent.items.length, 2);
+  assert.equal(liveCues.structuredContent.items[0].src, 'Welcome to E2E live dub on attention.');
+  assert.equal(liveCues.structuredContent.items[0].dst, '欢迎来到关于注意力机制的端到端实时同传。');
+  assert.equal(liveCues.structuredContent.items[0].ocr, 'Slide 1: Attention Is All You Need');
+  assert.equal(liveCues.structuredContent.items[1].src, 'Multi-head attention projects queries and keys.');
+  assert.equal(liveCues.structuredContent.items[1].dst, '多头注意力对查询和键进行投影。');
+
+  // 5. Cross-library search via search_study_library across courses & entity types
+  const refCourse = await client.callTool('import_course', {
+    source: 'attention-notes.txt',
+    title: 'Reference Transformer Course',
+    format: 'text',
+    content: 'Scaled dot-product attention scales by square root of dk.',
+  });
+  const refCourseId = refCourse.structuredContent.courseId;
+
+  await client.callTool('manage_study_notes', {
+    action: 'create',
+    courseId: refCourseId,
+    note: { tMs: 0, title: 'Attention Note', body: 'Attention weights sum to one across keys.' },
+  });
+  await client.callTool('manage_flashcards', {
+    action: 'upsert',
+    courseId: liveCourseId,
+    card: { front: 'What does attention compute?', back: 'Weighted sum of values.', tMs: 0 },
+  });
+  await client.callTool('manage_glossary', {
+    action: 'upsert',
+    courseId: liveCourseId,
+    terms: [{ src: 'attention', dst: '注意力机制' }],
+  });
+
+  const libSearch = await client.callTool('search_study_library', { query: 'attention', scope: 'all', limit: 20 });
+  assert.equal(libSearch.isError, undefined);
+  assert.equal(libSearch.structuredContent.ok, true);
+  assert.ok(libSearch.structuredContent.totalHits >= 4);
+  const hitTypes = new Set(libSearch.structuredContent.results.map((r) => r.type));
+  assert.ok(hitTypes.has('cue'));
+  assert.ok(hitTypes.has('note'));
+  assert.ok(hitTypes.has('card'));
+  assert.ok(hitTypes.has('glossary'));
+  const hitCourses = new Set(libSearch.structuredContent.results.map((r) => r.courseId).filter(Boolean));
+  assert.ok(hitCourses.has(liveCourseId) && hitCourses.has(refCourseId));
+
+  // 6. app_manage_course lifecycle: rename, set_progress, update_chapter, restart persistence, cascading delete
+  const renamed = await client.callTool('app_manage_course', {
+    action: 'rename',
+    courseId: liveCourseId,
+    title: 'Live E2E Session Renamed',
+  });
+  assert.equal(renamed.isError, undefined);
+  assert.equal(renamed.structuredContent.title, 'Live E2E Session Renamed');
+
+  const progressRes = await client.callTool('app_manage_course', {
+    action: 'set_progress',
+    courseId: liveCourseId,
+    lastMs: 306000,
+    lastCueId: 'cue-0002',
+    completedChapterIds: ['ch-1'],
+  });
+  assert.equal(progressRes.isError, undefined);
+  assert.deepEqual(progressRes.structuredContent.progress.completedChapterIds, ['ch-1']);
+  assert.equal(progressRes.structuredContent.progress.lastMs, 306000);
+
+  const chapterUpd = await client.callTool('app_manage_course', {
+    action: 'update_chapter',
+    courseId: liveCourseId,
+    chapterId: 'ch-1',
+    summary: 'Introduces attention mechanism live.',
+  });
+  assert.equal(chapterUpd.isError, undefined);
+  assert.equal(chapterUpd.structuredContent.chapter.summary, 'Introduces attention mechanism live.');
+
+  // Restart MCP server to verify persisted progress, rename, and chapter summary
+  await client.close();
+  client = await connectStagedClient(stagedRoot, dataDir, outsideCwd);
+
+  const bootAfter = await client.callTool('app_get_bootstrap', { courseId: liveCourseId });
+  assert.equal(bootAfter.structuredContent.activeCourse.title, 'Live E2E Session Renamed');
+  assert.equal(bootAfter.structuredContent.activeCourse.completedChapterCount, 1);
+  assert.deepEqual(bootAfter.structuredContent.activeCourse.progress.completedChapterIds, ['ch-1']);
+  assert.equal(bootAfter.structuredContent.activeCourse.progress.lastMs, 306000);
+  assert.equal(bootAfter.structuredContent.activeCourse.progress.lastCueId, 'cue-0002');
+  assert.equal(bootAfter.structuredContent.activeCourse.chapters[0].summary, 'Introduces attention mechanism live.');
+
+  // Cascading delete
+  const delRes = await client.callTool('app_manage_course', {
+    action: 'delete',
+    courseId: liveCourseId,
+  });
+  assert.equal(delRes.isError, undefined);
+  assert.equal(delRes.structuredContent.ok, true);
+  assert.equal(delRes.structuredContent.deleted, true);
+
+  assert.equal(fs.existsSync(path.join(dataDir, 'courses', `${liveCourseId}.json`)), false);
+  assert.equal(fs.existsSync(path.join(dataDir, 'notes', `${liveCourseId}.json`)), false);
+  assert.equal(fs.existsSync(path.join(dataDir, 'flashcards', `${liveCourseId}.json`)), false);
+
+  const glossAfterDelete = await client.callTool('manage_glossary', { action: 'list', courseId: liveCourseId });
+  assert.deepEqual(glossAfterDelete.structuredContent.courseTerms, []);
+
+  const bootPostDelete = await client.callTool('app_get_bootstrap', {});
+  assert.equal(bootPostDelete.structuredContent.courses.some((c) => c.id === liveCourseId), false);
 });

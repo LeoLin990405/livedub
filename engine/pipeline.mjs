@@ -884,7 +884,10 @@ export class Session {
         return;
       }
       const startMs = Math.max(Math.round(plan.startMs ?? readyAtMs), state.scheduledEndMs);
-      state.scheduledEndMs = startMs + durationMs;
+      const rawRate = Number(plan.rate);
+      const playbackRate = Number.isFinite(rawRate) && rawRate > 0 ? Math.min(2, Math.max(0.5, rawRate)) : 1;
+      const effectiveDurationMs = Math.max(1, Math.round(durationMs / playbackRate));
+      state.scheduledEndMs = startMs + effectiveDurationMs;
       if (state.firstChunk) {
         state.firstChunk = false;
         this.metrics.mark(id, 'ttsFirstAt');
@@ -899,11 +902,12 @@ export class Session {
         format: 's16le',
         pcm: base64Pcm(buf),
         durationMs,
+        ...(playbackRate !== 1 ? { rate: playbackRate } : {}),
         voiceId: state.voiceId,
         final: false,
       });
       emitted = true;
-      this._markSpeaking(durationMs);
+      this._markSpeaking(effectiveDurationMs);
     };
 
     try {

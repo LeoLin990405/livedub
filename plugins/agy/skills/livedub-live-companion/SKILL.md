@@ -4,7 +4,8 @@ description: >-
   Real-time companion workflow while watching YouTube, Bilibili, or Zoom via
   the LiveDub Chrome extension or macOS app: probe get_live_status, answer
   questions on recent live transcripts, lock terminology with manage_glossary,
-  capture quick notes with manage_study_notes, and guide offline fallback.
+  capture quick notes with manage_study_notes, save live sessions into
+  permanent courses with import_course (format: "live"), and guide offline fallback.
 ---
 
 # LiveDub 直播同传伴学工作流（Live Companion Skill）
@@ -26,10 +27,14 @@ description: >-
 1. 先调用 `manage_glossary({ action: "list", courseId? })` 检查已有译法。
 2. 当讲者反复提到新术语、缩写或专有名词时，调用 `manage_glossary({ action: "upsert", courseId?, terms: [{ src, dst, note }] })` 立即固化译法（全局或绑定到当前课程）。
 
-### C. 快速笔记捕捉（Quick Note Capture）
+### C. 快速笔记捕捉与直播转存为课程（Quick Note & Live-to-Course Capture）
 - 用户说“记一下刚才那段”或确认关键结论后，若有对应 `courseId`，调用：
   `manage_study_notes({ action: "create", courseId, note: { tMs, title, body, tags: ["live"], kind: "quick" } })`。
-- 若尚无持久化课程，提示用户直播结束后可直接把导出的 `.jsonl` 会话文件或网页链接通过 `import_course` 导入为长期课程（再使用 `livedub://course/{courseId}/summary` 和 `livedub://course/{courseId}/notes` 复盘）。
+- 用户说“把刚才这段直播保存成课程”或直播告一段落希望沉淀复盘时，直接调用：
+  `import_course({ source: "live", format: "live", title?, lastSec?: 3600 })`
+  服务端会从实时事件环配对 `segment` + 终稿 `translation`（及最近画面 OCR）并自动切分章节，保存为长期课程。
+  - 若返回 `ENGINE_OFFLINE` 或 `PARSE_FAILED`（当前尚未积累已定稿的双语片段），按第 3 节引导离线导入；
+  - 保存成功后，调用 `open_study_pane({ courseId, tab: "cues" })` 切换过去，即可结合 `livedub://course/{courseId}/summary`、`livedub://course/{courseId}/notes`、`livedub://course/{courseId}/flashcards` 开展精读与复习，也可在直播结束后补充导入完整 `.jsonl` 会话文件。
 
 ## 3. 离线回退指引（`engineOnline: false`）
 

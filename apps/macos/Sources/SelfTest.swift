@@ -1256,17 +1256,17 @@ enum SelfTest {
 
     private static func checkEngineLaunch() {
         let files: Set<String> = [
-            "/Users/leo/livedub/engine/server.mjs",
+            "/Users/tester/livedub/engine/server.mjs",
             "/opt/homebrew/bin/node",
         ]
         let fileExists = { (path: String) in files.contains(path) }
         let roots = EngineLaunchPlanner.candidateRoots(
             executablePath: "/Applications/livedub.app/Contents/MacOS/livedub",
             envRoot: nil,
-            homeDirectory: "/Users/leo"
+            homeDirectory: "/Users/tester"
         )
         check("安装到 /Applications 时仍能找到 ~/livedub",
-              roots.contains("/Users/leo/livedub"))
+              roots.contains("/Users/tester/livedub"))
         let spawn = EngineLaunchPlanner.decide(
             engineURL: "ws://127.0.0.1:8787/ws",
             healthOK: false,
@@ -1341,7 +1341,7 @@ enum SelfTest {
             healthOK: false,
             simulate: false,
             ownedCommand: nil,
-            roots: ["/Users/leo/livedub"],
+            roots: ["/Users/tester/livedub"],
             nodeCandidates: ["/missing/node"],
             fileExists: fileExists,
             isExecutable: fileExists

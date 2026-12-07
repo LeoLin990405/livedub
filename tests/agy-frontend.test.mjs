@@ -154,6 +154,53 @@ test('state store: course switching, cue pagination/search, multi-select, notes,
   assert.equal(globalCaps.isGlobalSurface, true);
 });
 
+test('pairLiveEvents & resolveFlashcardShortcut: live pairing with OCR and keyboard shortcut resolution', async () => {
+  const { pairLiveEvents, resolveFlashcardShortcut } = await import('../plugins/agy/frontend/src/state.mjs');
+
+  assert.equal(typeof pairLiveEvents, 'function');
+  const paired = pairLiveEvents([
+    { seq: 1, type: 'visual-context', ts: 1050, text: 'Slide 1: Linear Regression' },
+    { seq: 2, type: 'segment', id: 'seg-1', t0Ms: 1000, t1Ms: 3500, ts: 1000, text: 'Hello linear model.' },
+    { seq: 3, type: 'translation', id: 'seg-1', ts: 1200, text: '你好线性', final: false },
+    { seq: 4, type: 'translation', id: 'seg-1', ts: 1400, text: '你好线性模型。', final: true },
+    { seq: 5, type: 'segment', id: 'seg-2', t0Ms: 4000, t1Ms: 6500, ts: 4100, text: 'Next topic.' },
+    { seq: 6, type: 'translation', id: 'seg-2', ts: 4300, text: '部分翻译', final: false },
+    { seq: 7, type: 'visual_context', ts: 4050, text: 'Slide 2: Gradient Descent' },
+  ]);
+
+  assert.deepEqual(paired, [
+    {
+      id: 'seg-1',
+      t0Ms: 1000,
+      t1Ms: 3500,
+      src: 'Hello linear model.',
+      dst: '你好线性模型。',
+      ocr: 'Slide 1: Linear Regression',
+      ts: 1000,
+    },
+    {
+      id: 'seg-2',
+      t0Ms: 4000,
+      t1Ms: 6500,
+      src: 'Next topic.',
+      dst: '',
+      ocr: 'Slide 2: Gradient Descent',
+      ts: 4100,
+    },
+  ]);
+
+  assert.equal(typeof resolveFlashcardShortcut, 'function');
+  assert.equal(resolveFlashcardShortcut(' ', { isFlipped: false, hasActiveCard: true, isEditable: false }), 'flip');
+  assert.equal(resolveFlashcardShortcut('Enter', { isFlipped: false, hasActiveCard: true, isEditable: false }), 'flip');
+  assert.equal(resolveFlashcardShortcut('1', { isFlipped: false, hasActiveCard: true, isEditable: false }), null);
+  assert.equal(resolveFlashcardShortcut('1', { isFlipped: true, hasActiveCard: true, isEditable: false }), 'again');
+  assert.equal(resolveFlashcardShortcut('2', { isFlipped: true, hasActiveCard: true, isEditable: false }), 'good');
+  assert.equal(resolveFlashcardShortcut('3', { isFlipped: true, hasActiveCard: true, isEditable: false }), 'easy');
+  assert.equal(resolveFlashcardShortcut(' ', { isFlipped: true, hasActiveCard: true, isEditable: false }), null);
+  assert.equal(resolveFlashcardShortcut(' ', { isFlipped: false, hasActiveCard: false, isEditable: false }), null);
+  assert.equal(resolveFlashcardShortcut('1', { isFlipped: true, hasActiveCard: true, isEditable: true }), null);
+});
+
 test('prompts module: formats LiveDub context pill & 3 study prompts', async () => {
   const {
     formatSelectedCuesContext,
@@ -214,6 +261,31 @@ test('prompts module: formats LiveDub context pill & 3 study prompts', async () 
   const itemsEncoded = buildModelContextItems({ id: 'course 2026/a', title: 'Encoded' }, cues, matched);
   assert.equal(itemsEncoded.length, 2);
   assert.equal(itemsEncoded[1].uri, 'livedub://course/course%202026%2Fa/summary');
+});
+
+test('prompts module: buildLiveSummaryPrompt formats paired live items & handles empty list', async () => {
+  const { buildLiveSummaryPrompt } = await import('../plugins/agy/frontend/src/prompts.mjs');
+  assert.equal(typeof buildLiveSummaryPrompt, 'function');
+
+  const prompt = buildLiveSummaryPrompt([
+    {
+      id: 'seg-1',
+      t0Ms: 65000,
+      t1Ms: 70000,
+      src: 'Gradient descent updates parameters.',
+      dst: '梯度下降更新参数。',
+      ocr: 'Slide 4: SGD',
+      ts: 1733573400000,
+    },
+  ]);
+  assert.match(prompt, /总结|刚才讲/);
+  assert.match(prompt, /\[01:05\]/);
+  assert.match(prompt, /Gradient descent updates parameters/);
+  assert.match(prompt, /梯度下降更新参数/);
+  assert.match(prompt, /Slide 4: SGD/);
+
+  const emptyPrompt = buildLiveSummaryPrompt([]);
+  assert.match(emptyPrompt, /LiveDub|实时/);
 });
 
 // ---------------------------------------------------------------------------
@@ -472,6 +544,194 @@ test('app-controller: binds handlers BEFORE connect(), never auto-pushes context
   assert.equal(globalMock.messagesSent.length, 0);
 });
 
+test('app-controller v1.2: toggleChapterCompleted, renameCourse, deleteCourse, saveLiveAsCourse, jumpToCueTimestamp, sendLiveSummaryPrompt', async () => {
+  const { createController } = await import('../plugins/agy/frontend/src/app-controller.mjs');
+
+  const multiPageCues = Array.from({ length: 120 }, (_, i) => ({
+    id: `cue-${i + 1}`,
+    t0Ms: i * 2000,
+    t1Ms: i * 2000 + 1800,
+    src: `English line ${i + 1}`,
+    dst: `中文字幕 ${i + 1}`,
+  }));
+
+  let currentCourseTitle = 'Course One';
+  let completedChapterIds = ['ch-1'];
+  let deletedIds = new Set();
+  let bootstrapCalls = 0;
+  const toolCalls = [];
+  const messagesSent = [];
+
+  const mockApp = {
+    ontoolinput: null,
+    ontoolresult: null,
+    ontoolcancelled: null,
+    onhostcontextchanged: null,
+    async connect() {},
+    getHostContext() { return { theme: 'light' }; },
+    getHostCapabilities() { return { message: {}, updateModelContext: {}, serverTools: {} }; },
+    async sendMessage(params) {
+      messagesSent.push(params);
+      return {};
+    },
+    async updateModelContext() { return {}; },
+    async callServerTool({ name, arguments: args }) {
+      toolCalls.push({ name, args });
+      if (name === 'app_get_bootstrap') {
+        bootstrapCalls += 1;
+        const courses = [
+          ...(!deletedIds.has('c1')
+            ? [{ id: 'c1', title: currentCourseTitle, cueCount: 120, completedChapterCount: completedChapterIds.length }]
+            : []),
+          { id: 'c2', title: 'Course Two', cueCount: 10, completedChapterCount: 0 },
+          ...(args?.courseId === 'live-1'
+            ? [{ id: 'live-1', title: 'Live Lecture', sourceType: 'live', cueCount: 2, completedChapterCount: 0 }]
+            : []),
+        ];
+        const targetId = args?.courseId && !deletedIds.has(args.courseId)
+          ? args.courseId
+          : courses[0]?.id ?? null;
+        return {
+          structuredContent: {
+            ok: true,
+            courses,
+            activeCourse: targetId
+              ? {
+                  id: targetId,
+                  title: targetId === 'live-1' ? 'Live Lecture' : (targetId === 'c1' ? currentCourseTitle : 'Course Two'),
+                  cueCount: targetId === 'c1' ? 120 : 2,
+                  durationMs: targetId === 'c1' ? 240000 : 4000,
+                  chapters: [
+                    { id: 'ch-1', title: '第 1 节', startMs: 0, endMs: 120000 },
+                    { id: 'ch-2', title: '第 2 节', startMs: 120000, endMs: 240000 },
+                  ],
+                  progress: { completedChapterIds: [...completedChapterIds] },
+                }
+              : null,
+            notes: [],
+            glossary: { global: [], byCourse: {} },
+            flashcardsSummary: { total: 0, dueCount: 0, boxCounts: {} },
+            settings: { theme: 'auto', langFrom: 'en', langTo: 'zh', engineUrl: 'http://127.0.0.1:8787', obsidian: { enabled: false } },
+            live: { engineOnline: true, activeSessions: 1, latestSeq: 2 },
+          },
+        };
+      }
+      if (name === 'app_list_cues') {
+        const offset = args.offset ?? 0;
+        const limit = args.limit ?? 50;
+        const filtered = args.query
+          ? multiPageCues.filter((c) => c.src.includes(args.query))
+          : multiPageCues;
+        return {
+          structuredContent: {
+            ok: true,
+            courseId: args.courseId,
+            total: filtered.length,
+            offset,
+            limit,
+            items: filtered.slice(offset, offset + limit),
+          },
+        };
+      }
+      if (name === 'app_manage_course') {
+        if (args.action === 'set_progress') {
+          completedChapterIds = [...(args.completedChapterIds || [])];
+          return {
+            structuredContent: {
+              ok: true,
+              action: 'set_progress',
+              courseId: args.courseId,
+              progress: { completedChapterIds: [...completedChapterIds] },
+            },
+          };
+        }
+        if (args.action === 'rename') {
+          currentCourseTitle = args.title;
+          return { structuredContent: { ok: true, action: 'rename', courseId: args.courseId, title: args.title } };
+        }
+        if (args.action === 'delete') {
+          deletedIds.add(args.courseId);
+          return { structuredContent: { ok: true, action: 'delete', deleted: true, courseId: args.courseId } };
+        }
+      }
+      if (name === 'import_course') {
+        return {
+          structuredContent: {
+            ok: true,
+            courseId: 'live-1',
+            title: args.title || 'Live Lecture',
+            sourceType: 'live',
+            cueCount: 2,
+            chapterCount: 1,
+          },
+        };
+      }
+      return { structuredContent: { ok: true } };
+    },
+  };
+
+  const controller = createController({ app: mockApp });
+  await controller.init();
+  assert.equal(controller.getState().activeCourseId, 'c1');
+
+  // 1. toggleChapterCompleted
+  await controller.toggleChapterCompleted('ch-2');
+  const setProgCall = toolCalls.find((c) => c.name === 'app_manage_course' && c.args.action === 'set_progress');
+  assert.ok(setProgCall, 'should call app_manage_course with action set_progress');
+  assert.deepEqual(setProgCall.args.completedChapterIds, ['ch-1', 'ch-2']);
+  assert.deepEqual(controller.getState().activeCourse.progress.completedChapterIds, ['ch-1', 'ch-2']);
+
+  await controller.toggleChapterCompleted('ch-1');
+  assert.deepEqual(controller.getState().activeCourse.progress.completedChapterIds, ['ch-2']);
+
+  // 2. renameCourse
+  await controller.renameCourse('Renamed Course One');
+  const renameCall = toolCalls.find((c) => c.name === 'app_manage_course' && c.args.action === 'rename');
+  assert.ok(renameCall, 'should call app_manage_course with action rename');
+  assert.equal(renameCall.args.title, 'Renamed Course One');
+  assert.equal(controller.getState().activeCourse.title, 'Renamed Course One');
+
+  // 3. jumpToCueTimestamp (with active search query + multi-page seek)
+  controller.setTab('notes');
+  await controller.loadCues(0, 'line 1');
+  assert.equal(controller.getState().cuesPage.query, 'line 1');
+  await controller.jumpToCueTimestamp(210000); // cue-106 -> offset 100
+  assert.equal(controller.getState().tab, 'cues');
+  assert.equal(controller.getState().focusMs, 210000);
+  assert.equal(controller.getState().cuesPage.query, '');
+  assert.equal(controller.getState().cuesPage.offset, 100);
+  assert.ok(controller.getState().cuesPage.items.some((c) => c.t0Ms <= 210000 && c.t1Ms >= 210000));
+
+  // 4. sendLiveSummaryPrompt
+  controller.setState((prev) => ({
+    ...prev,
+    liveEvents: [
+      { seq: 1, type: 'segment', id: 's1', t0Ms: 1000, t1Ms: 3000, ts: 1000, text: 'Live speech' },
+      { seq: 2, type: 'translation', id: 's1', ts: 1200, text: '实时演讲', final: true },
+    ],
+  }));
+  await controller.sendLiveSummaryPrompt();
+  assert.equal(messagesSent.length, 1);
+  assert.match(messagesSent[0].content[0].text, /Live speech/);
+
+  // 5. saveLiveAsCourse
+  await controller.saveLiveAsCourse('My Live Class');
+  const importLiveCall = toolCalls.find((c) => c.name === 'import_course');
+  assert.ok(importLiveCall, 'should call import_course');
+  assert.equal(importLiveCall.args.source, 'live');
+  assert.equal(importLiveCall.args.format, 'live');
+  assert.equal(importLiveCall.args.title, 'My Live Class');
+  assert.equal(controller.getState().activeCourseId, 'live-1');
+
+  // 6. deleteCourse reloads bootstrap
+  const beforeDeleteBootstrap = bootstrapCalls;
+  await controller.deleteCourse('c1');
+  const deleteCall = toolCalls.find((c) => c.name === 'app_manage_course' && c.args.action === 'delete');
+  assert.ok(deleteCall, 'should call app_manage_course with action delete');
+  assert.equal(deleteCall.args.courseId, 'c1');
+  assert.ok(bootstrapCalls > beforeDeleteBootstrap, 'deleteCourse must reload bootstrap');
+});
+
 // ---------------------------------------------------------------------------
 // 3. Built single-file UI artifact assertions (AF-01, AF-05)
 // ---------------------------------------------------------------------------
@@ -511,4 +771,13 @@ test('built single-file artifact plugins/agy/ui/study.html satisfies AF-01 and A
   assert.match(html, /aria-live="polite"/);
   assert.match(html, /ArrowRight/);
   assert.match(html, /ArrowLeft/);
+
+  // v1.2 Deep Study UX Polish assertions
+  assert.ok(stat.size < 500 * 1024, `study.html (${stat.size} B) must stay < 500 KiB`);
+  assert.doesNotMatch(html, /\bwindow\.confirm\s*\(/, 'must never use window.confirm()');
+  const decodedHtml = html.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  assert.match(decodedHtml, /app_manage_course/);
+  assert.match(decodedHtml, /保存直播为课程/);
+  assert.match(decodedHtml, /问 Agent 刚才讲了什么/);
+  assert.match(decodedHtml, /确认删除/);
 });

@@ -238,9 +238,9 @@ test('AB-02: MCP stdio handshake, ping, resources/list, resources/read, LIVEDUB_
 });
 
 // ---------------------------------------------------------------------------
-// AB-03: Visibility separation (7 model+app tools, 7 app-only tools)
+// AB-03: Visibility separation (8 model+app tools, 8 app-only tools)
 // ---------------------------------------------------------------------------
-test('AB-03: tools/list exposes exact 7 model+app tools and 7 app-only tools', async (t) => {
+test('AB-03: tools/list exposes exact 8 model+app tools and 8 app-only tools', async (t) => {
   const dataDir = makeTempDir('livedub-ab03-');
   const client = await startConnectedClient(dataDir);
   t.after(() => client.close());
@@ -256,6 +256,7 @@ test('AB-03: tools/list exposes exact 7 model+app tools and 7 app-only tools', a
     'manage_glossary',
     'manage_flashcards',
     'get_live_status',
+    'search_study_library',
   ];
   const appOnlyTools = [
     'app_get_bootstrap',
@@ -265,9 +266,10 @@ test('AB-03: tools/list exposes exact 7 model+app tools and 7 app-only tools', a
     'app_save_settings',
     'app_manage_flashcards',
     'app_poll_live',
+    'app_manage_course',
   ];
 
-  assert.equal(result.tools.length, 14);
+  assert.equal(result.tools.length, 16);
   for (const name of modelTools) {
     const tool = byName.get(name);
     assert.ok(tool, `missing model+app tool ${name}`);
@@ -918,8 +920,10 @@ test('AB-12: resources/templates/list, dynamic resources/list, and resources/rea
   const tplRes = await client.request('resources/templates/list');
   assert.ok(Array.isArray(tplRes.result?.resourceTemplates));
   const templates = tplRes.result.resourceTemplates;
+  assert.equal(templates.length, 3);
   assert.ok(templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/summary' && tpl.mimeType === 'text/markdown'));
   assert.ok(templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/notes' && tpl.mimeType === 'text/markdown'));
+  assert.ok(templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/flashcards' && tpl.mimeType === 'text/markdown'));
 
   const imp = await client.callTool('import_course', {
     source: 'res-course.srt',
@@ -945,6 +949,7 @@ test('AB-12: resources/templates/list, dynamic resources/list, and resources/rea
   assert.ok(uris.includes('ui://livedub/study.html'));
   assert.ok(uris.includes(`livedub://course/${courseId}/summary`));
   assert.ok(uris.includes(`livedub://course/${courseId}/notes`));
+  assert.ok(uris.includes(`livedub://course/${courseId}/flashcards`));
 
   const summaryRead = await client.request('resources/read', { uri: `livedub://course/${courseId}/summary` });
   assert.equal(summaryRead.result.contents.length, 1);
@@ -1048,4 +1053,352 @@ test('AB-13: initialize advertises capabilities.prompts and prompts/list + promp
     arguments: { courseId: 'does-not-exist' },
   });
   assert.equal(missingCoursePrompt.error?.code, -32602);
+});
+
+// ---------------------------------------------------------------------------
+// AB-14: import_course format: "live" capture + offline/empty error paths
+// ---------------------------------------------------------------------------
+test('AB-14: import_course format="live" captures paired segments + translations + OCR and handles offline/empty errors', async (t) => {
+  const dataDir = makeTempDir('livedub-ab14-');
+  const client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  // 1. Offline engine -> ENGINE_OFFLINE
+  const probeClosed = http.createServer();
+  await new Promise((resolve) => probeClosed.listen(0, '127.0.0.1', resolve));
+  const closedPort = probeClosed.address().port;
+  await new Promise((resolve) => probeClosed.close(resolve));
+  await client.callTool('app_save_settings', { patch: { engineUrl: `http://127.0.0.1:${closedPort}` } });
+
+  const offlineRes = await client.callTool('import_course', { source: 'live', format: 'live' });
+  assert.equal(offlineRes.isError, true);
+  assert.equal(offlineRes.structuredContent.error.code, 'ENGINE_OFFLINE');
+
+  // 2. Online engine with 0 segments -> PARSE_FAILED
+  let mockEvents = [{ seq: 1, sessionId: 's_1', type: 'status', ts: Date.now(), payload: { state: 'listening' } }];
+  const mockEngine = http.createServer((req, res) => {
+    const parsed = new URL(req.url, 'http://127.0.0.1');
+    if (parsed.pathname === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, version: '0.7.0' }));
+      return;
+    }
+    if (parsed.pathname === '/api/live/events') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, seq: mockEvents.length, sessions: 1, events: mockEvents }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => mockEngine.listen(0, '127.0.0.1', resolve));
+  t.after(() => mockEngine.close());
+  const onlinePort = mockEngine.address().port;
+  await client.callTool('app_save_settings', { patch: { engineUrl: `http://127.0.0.1:${onlinePort}` } });
+
+  const emptyRes = await client.callTool('import_course', { source: 'live', format: 'auto' });
+  assert.equal(emptyRes.isError, true);
+  assert.equal(emptyRes.structuredContent.error.code, 'PARSE_FAILED');
+
+  // 3. Online engine with segments, final + non-final translations, and visual-context / visual_context OCR
+  const now = Date.now();
+  mockEvents = [
+    { seq: 1, sessionId: 's_1', type: 'visual-context', ts: now - 9500, payload: { text: 'Slide 1: Transformers' } },
+    { seq: 2, sessionId: 's_1', type: 'segment', ts: now - 9000, payload: { id: 'seg-2', t0Ms: 5000, t1Ms: 8500, text: 'Self-attention scales quadratically.' } },
+    { seq: 3, sessionId: 's_1', type: 'translation', ts: now - 8500, payload: { id: 'seg-2', text: '自注意力具有平方复杂度。', final: true } },
+    { seq: 4, sessionId: 's_1', type: 'segment', ts: now - 15000, payload: { id: 'seg-1', t0Ms: 1000, t1Ms: 4000, text: 'Welcome to lecture two.' } },
+    { seq: 5, sessionId: 's_1', type: 'translation', ts: now - 14500, payload: { id: 'seg-1', text: '欢迎来到第二讲（草稿）', final: false } },
+    { seq: 6, sessionId: 's_1', type: 'translation', ts: now - 14000, payload: { id: 'seg-1', text: '欢迎来到第二讲。', final: true } },
+    { seq: 7, sessionId: 's_1', type: 'visual_context', ts: now - 14800, payload: { text: 'Slide 0: Intro' } },
+  ];
+
+  const liveImp = await client.callTool('import_course', {
+    source: 'live',
+    format: 'auto',
+    lastSec: 120,
+  });
+  assert.notEqual(liveImp.isError, true);
+  assert.equal(liveImp.structuredContent.ok, true);
+  assert.equal(liveImp.structuredContent.sourceType, 'live');
+  assert.match(liveImp.structuredContent.title, /^LiveDub 实时课程 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(liveImp.structuredContent.cueCount, 2);
+  assert.ok(liveImp.structuredContent.chapterCount >= 1);
+
+  const cuesRes = await client.callTool('app_list_cues', { courseId: liveImp.structuredContent.courseId, offset: 0, limit: 10 });
+  assert.equal(cuesRes.structuredContent.items.length, 2);
+  // Sorted ascending by t0Ms
+  assert.equal(cuesRes.structuredContent.items[0].src, 'Welcome to lecture two.');
+  assert.equal(cuesRes.structuredContent.items[0].dst, '欢迎来到第二讲。');
+  assert.equal(cuesRes.structuredContent.items[0].ocr, 'Slide 0: Intro');
+  assert.equal(cuesRes.structuredContent.items[1].src, 'Self-attention scales quadratically.');
+  assert.equal(cuesRes.structuredContent.items[1].dst, '自注意力具有平方复杂度。');
+  assert.equal(cuesRes.structuredContent.items[1].ocr, 'Slide 1: Transformers');
+
+  // 4. Direct options.fetch injection test for importer.mjs
+  const { PluginStore } = await import(pathToFileURL(path.join(BACKEND_DIR, 'store.mjs')).href);
+  const { importCourse } = await import(pathToFileURL(path.join(BACKEND_DIR, 'importer.mjs')).href);
+  const unitStore = new PluginStore(makeTempDir('livedub-ab14-unit-'));
+  unitStore.ensureBaseLayout();
+  const unitRes = await importCourse(
+    unitStore,
+    { source: 'live', format: 'live', title: 'Injected Fetch Live' },
+    {
+      fetch: async (url) => {
+        if (String(url).endsWith('/health')) {
+          return { ok: true, json: async () => ({ ok: true, version: '0.7.0' }) };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            seq: 2,
+            sessions: 1,
+            events: [
+              { seq: 1, sessionId: 'u1', type: 'segment', ts: Date.now(), payload: { id: 's1', t0Ms: 0, t1Ms: 2000, text: 'Mocked live cue' } },
+              { seq: 2, sessionId: 'u1', type: 'translation', ts: Date.now(), payload: { id: 's1', text: '模拟实时字幕', final: true } },
+            ],
+          }),
+        };
+      },
+    },
+  );
+  assert.equal(unitRes.sourceType, 'live');
+  assert.equal(unitRes.title, 'Injected Fetch Live');
+  assert.equal(unitRes.cueCount, 1);
+  assert.notEqual(unitRes.courseId, liveImp.structuredContent.courseId);
+});
+
+// ---------------------------------------------------------------------------
+// AB-15: search_study_library cross-course & scoped search + 64 KiB cap
+// ---------------------------------------------------------------------------
+test('AB-15: search_study_library searches cues, notes, glossary, cards across courses and enforces 64 KiB cap', async (t) => {
+  const dataDir = makeTempDir('livedub-ab15-');
+  const client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  const c1 = await client.callTool('import_course', {
+    source: 'search-c1.srt',
+    title: 'Optimization 101',
+    format: 'srt',
+    content: '1\n00:00:01,000 --> 00:00:04,000\nMomentum accelerates SGD.\n动量法加速随机梯度下降。\n',
+  });
+  const course1 = c1.structuredContent.courseId;
+
+  const c2 = await client.callTool('import_course', {
+    source: 'search-c2.srt',
+    title: 'Transformers 101',
+    format: 'srt',
+    content: '1\n00:00:01,000 --> 00:00:04,000\nLayerNorm stabilizes training.\n层归一化稳定训练。\n',
+  });
+  const course2 = c2.structuredContent.courseId;
+
+  await client.callTool('manage_study_notes', {
+    action: 'create',
+    courseId: course2,
+    note: { tMs: 2000, title: 'Optimizer Note', body: 'Adam combines momentum and RMSProp.', tags: ['adam', 'momentum'] },
+  });
+  await client.callTool('manage_flashcards', {
+    action: 'upsert',
+    courseId: course1,
+    card: { front: 'What does momentum reduce?', back: 'Oscillations in high-curvature directions.', tMs: 1000 },
+  });
+  await client.callTool('manage_glossary', {
+    action: 'upsert',
+    terms: [{ src: 'momentum', dst: '动量', note: 'Exponential moving average' }],
+  });
+
+  // Cross-course search across all scopes
+  const allHits = await client.callTool('search_study_library', { query: 'MOMENTUM' });
+  assert.notEqual(allHits.isError, true);
+  assert.equal(allHits.structuredContent.ok, true);
+  assert.equal(allHits.structuredContent.scope, 'all');
+  assert.equal(allHits.structuredContent.truncated, false);
+  const hitTypes = new Set(allHits.structuredContent.results.map((r) => r.type));
+  assert.ok(hitTypes.has('cue'));
+  assert.ok(hitTypes.has('note'));
+  assert.ok(hitTypes.has('card'));
+  assert.ok(hitTypes.has('glossary'));
+  assert.ok(allHits.structuredContent.totalHits >= 4);
+
+  // Scoped to notes
+  const noteHits = await client.callTool('search_study_library', { query: 'momentum', scope: 'notes' });
+  assert.equal(noteHits.structuredContent.results.length, 1);
+  assert.equal(noteHits.structuredContent.results[0].type, 'note');
+  assert.equal(noteHits.structuredContent.results[0].courseId, course2);
+
+  // Scoped to course1
+  const c1Hits = await client.callTool('search_study_library', { query: 'momentum', courseId: course1 });
+  assert.ok(c1Hits.structuredContent.results.every((r) => r.courseId === course1));
+  assert.ok(c1Hits.structuredContent.results.some((r) => r.type === 'cue'));
+  assert.ok(c1Hits.structuredContent.results.some((r) => r.type === 'card'));
+
+  // Missing courseId -> COURSE_NOT_FOUND
+  const missingCourse = await client.callTool('search_study_library', { query: 'momentum', courseId: 'missing-id' });
+  assert.equal(missingCourse.isError, true);
+  assert.equal(missingCourse.structuredContent.error.code, 'COURSE_NOT_FOUND');
+
+  // 64 KiB cap enforcement with many oversized notes
+  for (let i = 0; i < 20; i += 1) {
+    await client.callTool('app_save_note', {
+      courseId: course2,
+      note: { tMs: i * 1000, title: `Huge Match ${i}`, body: `hugecapneedle ` + 'x'.repeat(5000) },
+    });
+  }
+  const bigSearch = await client.callTool('search_study_library', { query: 'hugecapneedle', scope: 'notes', limit: 50 });
+  const bigBytes = Buffer.byteLength(JSON.stringify(bigSearch), 'utf8');
+  assert.ok(bigBytes <= 65536, `search_study_library exceeded 64 KiB: ${bigBytes}`);
+});
+
+// ---------------------------------------------------------------------------
+// AB-16: app_manage_course (rename, update_chapter, set_progress, delete)
+// ---------------------------------------------------------------------------
+test('AB-16: app_manage_course handles rename, update_chapter, set_progress across reload, and cascading delete', async (t) => {
+  const dataDir = makeTempDir('livedub-ab16-');
+  let client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  const imp = await client.callTool('import_course', {
+    source: 'manage-course.srt',
+    title: 'Original Course Title',
+    format: 'srt',
+    content: [
+      '1\n00:00:01,000 --> 00:00:04,000\nChapter 1 cue\n第一章字幕\n',
+      '2\n00:05:10,000 --> 00:05:14,000\nChapter 2 cue\n第二章字幕\n',
+    ].join('\n'),
+  });
+  const courseId = imp.structuredContent.courseId;
+  assert.equal(imp.structuredContent.chapterCount, 2);
+
+  await client.callTool('app_save_note', { courseId, note: { tMs: 1000, body: 'Note to be deleted' } });
+  await client.callTool('app_manage_flashcards', { action: 'upsert', courseId, card: { front: 'Q', back: 'A' } });
+  await client.callTool('manage_glossary', { action: 'upsert', courseId, terms: [{ src: 'epoch', dst: '轮次' }] });
+  await client.callTool('manage_glossary', { action: 'upsert', terms: [{ src: 'loss', dst: '损失' }] });
+
+  // 1. Rename
+  const renamed = await client.callTool('app_manage_course', {
+    action: 'rename',
+    courseId,
+    title: 'Renamed Course Title',
+  });
+  assert.notEqual(renamed.isError, true);
+  assert.equal(renamed.structuredContent.ok, true);
+  assert.equal(renamed.structuredContent.title, 'Renamed Course Title');
+
+  const emptyRename = await client.callTool('app_manage_course', {
+    action: 'rename',
+    courseId,
+    title: '   ',
+  });
+  assert.equal(emptyRename.isError, true);
+  assert.equal(emptyRename.structuredContent.error.code, 'INVALID_INPUT');
+
+  // 2. Update chapter
+  const chUpd = await client.callTool('app_manage_course', {
+    action: 'update_chapter',
+    courseId,
+    chapterId: 'ch-1',
+    title: 'Introduction & Motivation',
+    summary: 'Covers core problem formulation.',
+  });
+  assert.notEqual(chUpd.isError, true);
+  assert.equal(chUpd.structuredContent.chapter.id, 'ch-1');
+  assert.equal(chUpd.structuredContent.chapter.title, 'Introduction & Motivation');
+  assert.equal(chUpd.structuredContent.chapter.summary, 'Covers core problem formulation.');
+
+  const chMissing = await client.callTool('app_manage_course', {
+    action: 'update_chapter',
+    courseId,
+    chapterId: 'ch-999',
+    title: 'Nope',
+  });
+  assert.equal(chMissing.isError, true);
+  assert.equal(chMissing.structuredContent.error.code, 'INVALID_INPUT');
+
+  // 3. Set progress (dedupes and filters invalid chapter IDs)
+  const prog = await client.callTool('app_manage_course', {
+    action: 'set_progress',
+    courseId,
+    lastMs: 310_000,
+    lastCueId: 'cue-0002',
+    completedChapterIds: ['ch-1', 'ch-1', 'nonexistent-ch'],
+  });
+  assert.notEqual(prog.isError, true);
+  assert.equal(prog.structuredContent.progress.lastMs, 310_000);
+  assert.equal(prog.structuredContent.progress.lastCueId, 'cue-0002');
+  assert.deepEqual(prog.structuredContent.progress.completedChapterIds, ['ch-1']);
+
+  // Verify persistence across server restart
+  await client.close();
+  client = await startConnectedClient(dataDir);
+
+  const boot = await client.callTool('app_get_bootstrap', { courseId });
+  assert.equal(boot.structuredContent.activeCourse.title, 'Renamed Course Title');
+  assert.equal(boot.structuredContent.activeCourse.chapters[0].title, 'Introduction & Motivation');
+  assert.equal(boot.structuredContent.activeCourse.completedChapterCount, 1);
+  assert.deepEqual(boot.structuredContent.activeCourse.progress.completedChapterIds, ['ch-1']);
+  assert.equal(boot.structuredContent.activeCourse.progress.lastMs, 310_000);
+  assert.equal(boot.structuredContent.courses[0].completedChapterCount, 1);
+  assert.deepEqual(boot.structuredContent.courses[0].progress.completedChapterIds, ['ch-1']);
+
+  // 4. Cascading delete
+  const del = await client.callTool('app_manage_course', { action: 'delete', courseId });
+  assert.notEqual(del.isError, true);
+  assert.equal(del.structuredContent.ok, true);
+  assert.equal(del.structuredContent.deleted, true);
+
+  assert.equal(fs.existsSync(path.join(dataDir, 'courses', `${courseId}.json`)), false);
+  assert.equal(fs.existsSync(path.join(dataDir, 'notes', `${courseId}.json`)), false);
+  assert.equal(fs.existsSync(path.join(dataDir, 'flashcards', `${courseId}.json`)), false);
+
+  const glossAfter = await client.callTool('manage_glossary', { action: 'list', courseId });
+  assert.deepEqual(glossAfter.structuredContent.courseTerms, []);
+  assert.equal(glossAfter.structuredContent.global.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// AB-17: livedub://course/<id>/flashcards dynamic resource
+// ---------------------------------------------------------------------------
+test('AB-17: livedub://course/<id>/flashcards renders Leitner deck Markdown and rejects missing course', async (t) => {
+  const dataDir = makeTempDir('livedub-ab17-');
+  const client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  const imp = await client.callTool('import_course', {
+    source: 'fc-res.txt',
+    title: 'Flashcard Resource Course',
+    format: 'text',
+    content: 'Spaced repetition boosts long-term retention.',
+  });
+  const courseId = imp.structuredContent.courseId;
+
+  const c1 = await client.callTool('manage_flashcards', {
+    action: 'upsert',
+    courseId,
+    card: { front: 'What is active recall?', back: 'Retrieving memory from scratch rather than passive re-reading.', tMs: 0 },
+  });
+  await client.callTool('manage_flashcards', {
+    action: 'review',
+    courseId,
+    cardId: c1.structuredContent.card.id,
+    rating: 'good',
+  });
+  await client.callTool('manage_flashcards', {
+    action: 'upsert',
+    courseId,
+    card: { front: 'Why Leitner boxes?', back: 'Schedule harder cards more frequently.' },
+  });
+
+  const readRes = await client.request('resources/read', { uri: `livedub://course/${courseId}/flashcards` });
+  assert.equal(readRes.result.contents.length, 1);
+  assert.equal(readRes.result.contents[0].mimeType, 'text/markdown');
+  const md = readRes.result.contents[0].text;
+  assert.match(md, /Flashcard Resource Course/);
+  assert.match(md, /Box 1/i);
+  assert.match(md, /Box 2/i);
+  assert.match(md, /What is active recall\?/);
+  assert.match(md, /Retrieving memory from scratch/);
+  assert.match(md, /Why Leitner boxes\?/);
+
+  const missingRead = await client.request('resources/read', { uri: 'livedub://course/missing-course/flashcards' });
+  assert.equal(missingRead.error?.code, -32602);
 });

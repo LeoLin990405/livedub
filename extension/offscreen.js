@@ -802,10 +802,13 @@ function scheduleDub(event) {
     log('dub buffer failed', err && err.message);
     return;
   }
+  const rawRate = Number(event.rate);
+  const playbackRate = Number.isFinite(rawRate) && rawRate > 0 ? Math.min(2, Math.max(0.5, rawRate)) : 1;
   let source;
   try {
     source = context.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = playbackRate;
   } catch (err) {
     log('dub source failed', err && err.message);
     return;

@@ -520,6 +520,126 @@ textarea {
   background: var(--accent-soft);
 }
 
+/* Course Header & Mastery Progress */
+.course-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.course-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.course-header-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.course-header-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mastery-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mastery-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.mastery-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--ok);
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+/* Chapter Pills with Mastery Toggle */
+.chapter-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.chapter-pill[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.chapter-pill[data-completed="true"] {
+  border-color: color-mix(in oklab, var(--ok) 45%, var(--border));
+}
+
+.chapter-jump-btn,
+.chapter-done-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chapter-jump-btn {
+  padding: 0 8px 0 10px;
+}
+
+.chapter-jump-btn:hover {
+  color: var(--text-strong);
+}
+
+.chapter-pill[data-active="true"] .chapter-jump-btn {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chapter-done-btn {
+  padding: 0 9px 0 6px;
+  border-left: 1px solid var(--border);
+  font-weight: 700;
+}
+
+.chapter-done-btn[aria-pressed="true"] {
+  color: var(--ok);
+  background: color-mix(in oklab, var(--ok) 14%, transparent);
+}
+
+.chapter-done-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-strong);
+}
+
 /* Cues List */
 .cue-list {
   display: flex;
@@ -542,6 +662,11 @@ textarea {
 .cue-row[data-selected="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.cue-row[data-focused="true"]:not([data-selected="true"]) {
+  border-color: color-mix(in oklab, var(--busy) 55%, var(--border));
+  box-shadow: inset 3px 0 0 var(--busy);
 }
 
 .cue-check-wrap {
@@ -720,6 +845,16 @@ textarea {
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.live-pair-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-2);
 }
