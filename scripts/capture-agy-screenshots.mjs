@@ -297,26 +297,26 @@ function buildHostHtml() {
   <script>
     const qp = new URLSearchParams(location.search);
     const theme = qp.get('theme') === 'light' ? 'light' : 'dark';
-    document.body.style.background = theme === 'light' ? '#f8f9fc' : '#0b0d12';
+    document.body.style.background = theme === 'light' ? '#FAF8F5' : '#161514';
 
     const hostVars = theme === 'light'
       ? {
-          '--color-background-primary': '#f8f9fc',
-          '--color-background-secondary': '#f1f4f9',
-          '--color-background-tertiary': '#ffffff',
-          '--color-text-primary': '#0f172a',
-          '--color-text-secondary': '#475569',
-          '--color-border-primary': '#e2e8f0',
-          '--color-ring-primary': '#3b5bdb',
+          '--color-background-primary': '#FAF8F5',
+          '--color-background-secondary': '#F3F0EA',
+          '--color-background-tertiary': '#FFFFFF',
+          '--color-text-primary': '#1C1917',
+          '--color-text-secondary': '#57534E',
+          '--color-border-primary': 'rgba(28, 25, 23, 0.08)',
+          '--color-ring-primary': '#9A4D2E',
         }
       : {
-          '--color-background-primary': '#0b0d12',
-          '--color-background-secondary': '#0f1219',
-          '--color-background-tertiary': '#141822',
-          '--color-text-primary': '#f1f5f9',
-          '--color-text-secondary': '#94a3b8',
-          '--color-border-primary': '#22293a',
-          '--color-ring-primary': '#5c7cfa',
+          '--color-background-primary': '#161514',
+          '--color-background-secondary': '#1C1B19',
+          '--color-background-tertiary': '#21201D',
+          '--color-text-primary': '#ECEAE4',
+          '--color-text-secondary': '#A6A096',
+          '--color-border-primary': 'rgba(236, 234, 228, 0.08)',
+          '--color-ring-primary': '#D4956A',
         };
 
     const iframe = document.getElementById('mcp-frame');

@@ -157,6 +157,7 @@ export function mountAppView(rootEl, controller) {
     noteLoadedId: null,
     cardFront: '',
     cardBack: '',
+    showCardCreateForm: false,
     termSrc: '',
     termDst: '',
     termNote: '',
@@ -422,7 +423,7 @@ export function mountAppView(rootEl, controller) {
       h(
         'div',
         { className: 'flex items-center justify-between pt-1' },
-        h('h2', { className: 'm-0 text-[11.5px] font-semibold uppercase tracking-wider text-fg-subtle' }, `课程库 (${state.courses.length})`),
+        h('h2', { className: 'm-0 text-[11.5px] font-medium text-fg-subtle' }, `课程库 (${state.courses.length})`),
         h(
           'button',
           {
@@ -448,7 +449,7 @@ export function mountAppView(rootEl, controller) {
       }),
       h(
         'div',
-        { className: 'flex flex-col gap-1 flex-1 overflow-y-auto' },
+        { className: 'flex flex-col gap-0.5 flex-1 overflow-y-auto' },
         filtered.length === 0
           ? h('p', { className: 'text-xs text-fg-muted px-1 py-2 m-0' }, '暂无匹配课程，点击右上角导入。')
           : filtered.map((c) =>
@@ -460,14 +461,12 @@ export function mountAppView(rootEl, controller) {
                   'aria-current': c.id === state.activeCourseId ? 'true' : undefined,
                   onclick: () => void controller.selectCourse(c.id),
                 },
-                h('div', { className: 'text-[13px] font-semibold text-fg truncate' }, c.title || c.id),
+                h('div', { className: 'text-[13px] font-medium text-fg truncate' }, c.title || c.id),
                 h(
                   'div',
-                  { className: 'flex items-center gap-2 text-[11.5px] text-fg-muted tabular' },
-                  h('span', {}, c.sourceType || 'manual'),
-                  h('span', {}, `${c.cueCount ?? 0} 句`),
-                  h('span', {}, `${c.noteCount ?? 0} 笔记`),
-                  c.dueCardCount ? h('span', { style: 'color:var(--primary-text)', className: 'font-semibold' }, `${c.dueCardCount} 待复习`) : null,
+                  { className: 'flex items-center gap-1.5 text-[11.5px] text-fg-subtle tabular' },
+                  h('span', {}, `${c.cueCount ?? 0} 句 · ${c.noteCount ?? 0} 笔记`),
+                  c.dueCardCount ? h('span', { style: 'color:var(--accent)', className: 'font-medium' }, `· ${c.dueCardCount} 待复习`) : null,
                 ),
               ),
             ),
@@ -606,7 +605,7 @@ export function mountAppView(rootEl, controller) {
 
     return h(
       'header',
-      { className: 'flex flex-col gap-2.5' },
+      { className: 'flex flex-col gap-1.5' },
       h(
         'div',
         { className: 'flex items-start justify-between gap-3' },
@@ -650,27 +649,41 @@ export function mountAppView(rootEl, controller) {
           : h(
               'div',
               { className: 'flex flex-col gap-1.5 min-w-0 flex-1' },
-              h('h1', { className: 'm-0 text-[19px] md:text-[21px] font-semibold tracking-[-0.02em] leading-snug text-fg' }, course.title || course.id),
+              h('h1', { className: 'm-0 font-serif text-[22px] md:text-[24px] font-semibold tracking-[-0.015em] leading-snug text-fg' }, course.title || course.id),
               h(
                 'div',
                 { className: 'flex flex-wrap items-center gap-2 text-xs text-fg-muted tabular' },
-                h('span', { className: 'pill-badge' }, course.sourceType || 'manual'),
                 h('span', {}, `${course.cueCount ?? 0} 句双语字幕`),
                 totalChapters > 0
-                  ? h('span', {}, `· 掌握进度 ${completedCount}/${totalChapters} 节 (${pct}%)`)
+                  ? [
+                      h('span', {}, `· 已掌握 ${completedCount}/${totalChapters} 节 (${pct}%)`),
+                      h(
+                        'div',
+                        {
+                          className: 'mastery-inline-track',
+                          role: 'progressbar',
+                          'aria-label': '章节掌握进度',
+                          'aria-valuemin': '0',
+                          'aria-valuemax': String(totalChapters),
+                          'aria-valuenow': String(completedCount),
+                        },
+                        h('div', { className: 'mastery-inline-fill', style: `width:${pct}%` }),
+                      ),
+                    ]
                   : null,
               ),
             ),
         !isRenaming
           ? h(
               'div',
-              { className: 'flex items-center gap-1.5 shrink-0' },
+              { className: 'flex items-center gap-0.5 shrink-0' },
               h(
                 'button',
                 {
                   type: 'button',
-                  className: 'btn btn-soft btn-xs',
+                  className: 'btn btn-ghost btn-icon opacity-55 hover:opacity-100',
                   'aria-label': '重命名课程',
+                  title: '重命名课程',
                   onclick: () => {
                     drafts.renamingCourseId = course.id;
                     drafts.renameTitle = course.title || '';
@@ -678,8 +691,7 @@ export function mountAppView(rootEl, controller) {
                     controller.setState((prev) => ({ ...prev }));
                   },
                 },
-                phIcon(phPencil, 13),
-                h('span', { className: 'hidden sm:inline' }, '重命名'),
+                phIcon(phPencil, 14),
               ),
               isConfirmingDelete
                 ? [
@@ -687,7 +699,7 @@ export function mountAppView(rootEl, controller) {
                       'button',
                       {
                         type: 'button',
-                        className: 'btn btn-danger btn-xs',
+                        className: 'btn btn-danger btn-xs ms-1',
                         onclick: () => {
                           drafts.confirmDeleteCourseId = null;
                           void controller.deleteCourse(course.id);
@@ -712,33 +724,19 @@ export function mountAppView(rootEl, controller) {
                     'button',
                     {
                       type: 'button',
-                      className: 'btn btn-ghost btn-xs text-err',
+                      className: 'btn btn-ghost btn-icon opacity-55 hover:opacity-100 hover:text-err',
                       'aria-label': '删除课程',
+                      title: '删除课程',
                       onclick: () => {
                         drafts.confirmDeleteCourseId = course.id;
                         controller.setState((prev) => ({ ...prev }));
                       },
                     },
-                    phIcon(phTrash, 13),
-                    h('span', { className: 'hidden sm:inline' }, '删除'),
+                    phIcon(phTrash, 14),
                   ),
             )
           : null,
       ),
-      totalChapters > 0
-        ? h(
-            'div',
-            {
-              className: 'mastery-track',
-              role: 'progressbar',
-              'aria-label': '章节掌握进度',
-              'aria-valuemin': '0',
-              'aria-valuemax': String(totalChapters),
-              'aria-valuenow': String(completedCount),
-            },
-            h('div', { className: 'mastery-fill', style: `width:${pct}%` }),
-          )
-        : null,
     );
   }
 
@@ -821,7 +819,7 @@ export function mountAppView(rootEl, controller) {
         }),
         h('kbd', { className: 'kbd-cap search-field-kbd text-fg-subtle', 'aria-hidden': 'true' }, '/'),
       ),
-      h('button', { type: 'submit', className: 'btn btn-soft btn-xs' }, '搜索'),
+      h('button', { type: 'submit', className: 'btn btn-ghost btn-xs' }, '搜索'),
       state.cuesPage.query
         ? h(
             'button',
@@ -840,10 +838,10 @@ export function mountAppView(rootEl, controller) {
     );
 
     const cueRows = items.length === 0
-      ? h('div', { className: 'studio-card py-8 px-4 text-center text-sm text-fg-muted' }, '当前条件下没有字幕片段。')
+      ? h('div', { className: 'py-10 px-4 text-center text-sm text-fg-muted border-t border-border' }, '当前条件下没有字幕片段。')
       : h(
           'div',
-          { className: 'studio-card overflow-hidden' },
+          { className: 'cue-list' },
           items.map((cue) => {
             const isSelected = selectedSet.has(cue.id);
             const isFocused = state.focusMs > 0 && (cue.t0Ms ?? 0) <= state.focusMs && (cue.t1Ms ?? cue.t0Ms ?? 0) >= state.focusMs;
@@ -858,7 +856,7 @@ export function mountAppView(rootEl, controller) {
               },
               h(
                 'label',
-                { className: 'inline-flex items-center justify-center pt-0.5 cursor-pointer', 'aria-label': `选择字幕 ${formatTimeMs(cue.t0Ms)}` },
+                { className: 'inline-flex items-center justify-center pt-1 cursor-pointer', 'aria-label': `选择字幕 ${formatTimeMs(cue.t0Ms)}` },
                 h('input', {
                   type: 'checkbox',
                   className: 'cue-check-box cue-check',
@@ -869,7 +867,7 @@ export function mountAppView(rootEl, controller) {
               h(
                 'span',
                 {
-                  className: 'mono text-[11.5px] text-fg-subtle pt-0.5 cursor-pointer whitespace-nowrap',
+                  className: 'mono text-[11.5px] text-fg-subtle pt-1 cursor-pointer whitespace-nowrap',
                   title: cue.id ? `${formatTimeMs(cue.t0Ms)} - ${formatTimeMs(cue.t1Ms)} (${cue.id})` : `${formatTimeMs(cue.t0Ms)} - ${formatTimeMs(cue.t1Ms)}`,
                   onclick: () => void controller.toggleCue(cue.id),
                 },
@@ -881,8 +879,8 @@ export function mountAppView(rootEl, controller) {
                   className: 'min-w-0 cursor-pointer',
                   onclick: () => void controller.toggleCue(cue.id),
                 },
-                cue.dst ? h('div', { className: 'text-[14.5px] font-medium text-fg leading-snug max-w-[68ch]' }, cue.dst) : null,
-                cue.src ? h('div', { className: 'text-[13px] text-fg-muted leading-snug mt-0.5 max-w-[68ch]' }, cue.src) : null,
+                cue.dst ? h('div', { className: 'text-[15px] font-medium text-fg leading-[1.55] max-w-[68ch]' }, cue.dst) : null,
+                cue.src ? h('div', { className: 'text-[13.5px] text-fg-muted leading-[1.5] mt-1 max-w-[68ch]' }, cue.src) : null,
                 cue.ocr
                   ? h(
                       'div',
@@ -1082,14 +1080,14 @@ export function mountAppView(rootEl, controller) {
     );
 
     const list = state.notes.length === 0
-      ? h('div', { className: 'studio-card py-8 px-4 text-center text-sm text-fg-muted' }, '本课程暂无笔记，请在上方编辑器新建。')
+      ? h('div', { className: 'py-8 px-4 text-center text-sm text-fg-muted' }, '本课程暂无笔记，请在上方编辑器新建。')
       : h(
           'div',
-          { className: 'studio-card overflow-hidden' },
+          { className: 'flex flex-col' },
           state.notes.map((n) =>
             h(
               'article',
-              { className: 'p-4 border-b border-border last:border-b-0 flex flex-col gap-2' },
+              { className: 'py-4 px-1 border-b border-border last:border-b-0 flex flex-col gap-2' },
               h(
                 'div',
                 { className: 'flex items-center justify-between gap-2' },
@@ -1123,7 +1121,7 @@ export function mountAppView(rootEl, controller) {
                   '编辑',
                 ),
               ),
-              h('div', { className: 'whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg max-w-[70ch]' }, n.body),
+              h('div', { className: 'whitespace-pre-wrap text-[14px] leading-relaxed text-fg max-w-[70ch]' }, n.body),
               Array.isArray(n.tags) && n.tags.length > 0
                 ? h(
                     'div',
@@ -1222,29 +1220,29 @@ export function mountAppView(rootEl, controller) {
           filtered.map((link) =>
             h(
               'article',
-              { className: 'causal-card studio-card overflow-hidden', dataset: { relation: link.relation || 'motivates' } },
+              { className: 'causal-card', dataset: { relation: link.relation || 'motivates' } },
               h(
                 'div',
-                { className: 'flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-border' },
+                { className: 'flex flex-wrap items-center justify-between gap-2' },
                 h(
                   'div',
-                  { className: 'flex flex-wrap items-center gap-2' },
+                  { className: 'flex flex-wrap items-center gap-2.5' },
                   h(
                     'span',
-                    { className: 'causal-rel-pill' },
+                    { className: 'causal-rel-label' },
                     h('span', { className: 'w-1.5 h-1.5 rounded-full', style: 'background:var(--rel-color)', 'aria-hidden': 'true' }),
                     h('span', {}, link.relationLabel || link.relation),
                   ),
                   h(
                     'span',
                     {
-                      className: 'inline-flex items-center gap-1 text-xs font-medium',
+                      className: 'inline-flex items-center gap-1 text-[11.5px]',
                       style: `color:${link.verified !== false ? 'var(--ok)' : 'var(--warn)'}`,
                     },
                     link.verified !== false ? [phIcon(phCheck, 12), h('span', {}, '原句已核验')] : '待核验',
                   ),
                   link.crossChapter
-                    ? h('span', { className: 'pill-badge', style: 'color:var(--primary-text);border-color:color-mix(in oklab, var(--primary) 30%, transparent)' }, '跨章节')
+                    ? h('span', { className: 'pill-badge' }, '跨章节')
                     : null,
                   link.evidence ? h('span', { className: 'mono text-[11px] text-fg-subtle' }, link.evidence) : null,
                 ),
@@ -1255,7 +1253,7 @@ export function mountAppView(rootEl, controller) {
                     'button',
                     {
                       type: 'button',
-                      className: 'btn btn-soft btn-xs',
+                      className: 'btn btn-ghost btn-xs',
                       title: '将该因果链转为 Leitner 理解问答闪卡',
                       onclick: () => void controller.causalToFlashcard(link.id),
                     },
@@ -1266,17 +1264,18 @@ export function mountAppView(rootEl, controller) {
                     'button',
                     {
                       type: 'button',
-                      className: 'btn btn-ghost btn-xs text-err',
+                      className: 'btn btn-ghost btn-icon opacity-55 hover:opacity-100 hover:text-err',
+                      'aria-label': '删除因果链',
+                      title: '删除因果链',
                       onclick: () => void controller.deleteCausalLink(link.id),
                     },
                     phIcon(phTrash, 13),
-                    h('span', {}, '删除'),
                   ),
                 ),
               ),
               h(
                 'div',
-                { className: 'causal-canvas' },
+                { className: 'causal-flow' },
                 h(
                   'button',
                   {
@@ -1288,17 +1287,17 @@ export function mountAppView(rootEl, controller) {
                   h(
                     'div',
                     { className: 'flex items-center justify-between gap-2 w-full' },
-                    h('span', { className: 'text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-muted text-fg-muted' }, '前因'),
+                    h('span', { className: 'text-[11px] font-medium text-fg-subtle' }, '前因'),
                     h('span', { className: 'mono text-[11px] text-fg-subtle' }, formatTimeMs(link.cause?.tMs ?? 0)),
                   ),
-                  h('strong', { className: 'text-[13.5px] font-semibold text-fg leading-snug' }, link.cause?.label || ''),
-                  h('span', { className: 'text-xs text-fg-muted leading-relaxed pl-2 border-l-2 border-border-strong' }, link.cause?.quote || ''),
+                  h('strong', { className: 'text-[14px] font-semibold text-fg leading-snug' }, link.cause?.label || ''),
+                  h('span', { className: 'text-[12.5px] text-fg-muted leading-relaxed pl-2.5 border-l-2 border-border-strong' }, link.cause?.quote || ''),
                 ),
                 h(
                   'div',
                   { className: 'causal-bridge', 'aria-hidden': 'true' },
                   causalBeamLine(),
-                  h('span', { className: 'causal-bridge-dot' }, phIcon(phArrowRight, 13)),
+                  h('span', { className: 'causal-bridge-arrow' }, phIcon(phArrowRight, 13)),
                 ),
                 h(
                   'button',
@@ -1311,29 +1310,29 @@ export function mountAppView(rootEl, controller) {
                   h(
                     'div',
                     { className: 'flex items-center justify-between gap-2 w-full' },
-                    h('span', { className: 'text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-muted text-fg-muted' }, '后果'),
+                    h('span', { className: 'text-[11px] font-medium text-fg-subtle' }, '后果'),
                     h('span', { className: 'mono text-[11px] text-fg-subtle' }, formatTimeMs(link.effect?.tMs ?? 0)),
                   ),
-                  h('strong', { className: 'text-[13.5px] font-semibold text-fg leading-snug' }, link.effect?.label || ''),
-                  h('span', { className: 'text-xs text-fg-muted leading-relaxed pl-2 border-l-2 border-border-strong' }, link.effect?.quote || ''),
+                  h('strong', { className: 'text-[14px] font-semibold text-fg leading-snug' }, link.effect?.label || ''),
+                  h('span', { className: 'text-[12.5px] text-fg-muted leading-relaxed pl-2.5 border-l-2 border-border-strong' }, link.effect?.quote || ''),
                 ),
               ),
               link.explanation
-                ? h('div', { className: 'px-3.5 py-2.5 border-t border-border bg-muted/40 text-xs text-fg-muted leading-relaxed' }, link.explanation)
+                ? h('div', { className: 'causal-footnote' }, link.explanation)
                 : null,
             ),
           ),
         )
       : h(
           'div',
-          { className: 'studio-card py-8 px-4 text-center text-sm text-fg-muted' },
+          { className: 'py-10 px-4 text-center text-sm text-fg-muted border-t border-border' },
           '当前暂无符合筛选条件的课程因果链。点击「扫描规则候选」可离线提取显式因果锚点，或点击「让 Agent 提炼因果链」深度归纳并校验原句。',
         );
 
     const candidateSection = candidates.length > 0
       ? h(
           'div',
-          { className: 'studio-card p-4 flex flex-col gap-3' },
+          { className: 'studio-card p-5 flex flex-col gap-3' },
           h('strong', { className: 'text-sm font-semibold text-fg' }, `规则候选锚点（${candidates.length} 条 · 点击采纳并核验原句入库）`),
           h(
             'div',
@@ -1342,7 +1341,7 @@ export function mountAppView(rootEl, controller) {
               h(
                 'div',
                 {
-                  className: 'causal-cand-row flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-border bg-bg/60',
+                  className: 'causal-cand-row flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-muted/65',
                   dataset: { relation: cand.relation || 'motivates' },
                 },
                 h(
@@ -1353,7 +1352,7 @@ export function mountAppView(rootEl, controller) {
                     { className: 'flex flex-wrap items-center gap-2' },
                     h(
                       'span',
-                      { className: 'causal-rel-pill' },
+                      { className: 'causal-rel-label' },
                       h('span', { className: 'w-1.5 h-1.5 rounded-full', style: 'background:var(--rel-color)', 'aria-hidden': 'true' }),
                       h('span', {}, cand.relationLabel || cand.relation),
                     ),
@@ -1415,7 +1414,7 @@ export function mountAppView(rootEl, controller) {
               {
                 className: 'pill-badge mono',
                 style: count > 0
-                  ? 'background:var(--primary-soft);color:var(--primary-text);border-color:color-mix(in oklab, var(--primary) 35%, transparent)'
+                  ? 'background:var(--accent-soft);color:var(--accent);font-weight:600'
                   : undefined,
               },
               `B${b}:${count}`,
@@ -1424,15 +1423,33 @@ export function mountAppView(rootEl, controller) {
         ),
       ),
       h(
-        'button',
-        {
-          type: 'button',
-          id: 'export-anki-tsv-btn',
-          className: 'btn btn-soft btn-xs',
-          onclick: () => void controller.exportAnkiTsv(),
-        },
-        phIcon(phDownload, 13),
-        h('span', {}, '导出 Anki (TSV)'),
+        'div',
+        { className: 'flex items-center gap-1.5' },
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'toggle-card-create-btn',
+            className: 'btn btn-ghost btn-xs',
+            onclick: () => {
+              drafts.showCardCreateForm = !drafts.showCardCreateForm;
+              controller.setState((prev) => ({ ...prev }));
+            },
+          },
+          phIcon(phPlus, 13),
+          h('span', {}, drafts.showCardCreateForm ? '收起表单' : '新建闪卡'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'export-anki-tsv-btn',
+            className: 'btn btn-soft btn-xs',
+            onclick: () => void controller.exportAnkiTsv(),
+          },
+          phIcon(phDownload, 13),
+          h('span', {}, '导出 Anki (TSV)'),
+        ),
       ),
     );
 
@@ -1446,7 +1463,7 @@ export function mountAppView(rootEl, controller) {
             h(
               'div',
               { className: 'flex items-center justify-between gap-2' },
-              h('span', { className: 'pill-badge mono', style: 'color:var(--primary-text);background:var(--primary-soft);border-color:color-mix(in oklab, var(--primary) 30%, transparent)' }, `Box ${activeCard.box || 1}`),
+              h('span', { className: 'pill-badge mono', style: 'color:var(--accent);background:var(--accent-soft);font-weight:600' }, `Box ${activeCard.box || 1}`),
               activeCard.tMs !== undefined
                 ? h(
                     'button',
@@ -1460,13 +1477,15 @@ export function mountAppView(rootEl, controller) {
                   )
                 : null,
             ),
-            h('div', { className: 'text-[11px] font-semibold tracking-wider uppercase text-fg-subtle' }, '主动回忆'),
-            h('div', { className: 'text-[18.5px] font-semibold tracking-tight text-fg leading-snug' }, activeCard.front),
+            h('div', { className: 'text-[12px] text-fg-subtle' }, '主动回忆'),
+            h('div', { className: 'font-serif text-[20px] md:text-[21px] font-semibold text-fg leading-[1.45]' }, activeCard.front),
             isFlipped
-              ? [
-                  h('div', { className: 'text-[11px] font-semibold tracking-wider uppercase text-fg-subtle pt-1' }, '解析与原句证据'),
-                  h('div', { className: 'p-3.5 rounded-xl bg-muted/60 border border-border border-l-[3px] whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg', style: 'border-left-color:var(--primary)' }, activeCard.back),
-                ]
+              ? h(
+                  'div',
+                  { className: 'flashcard-answer' },
+                  h('div', { className: 'text-[12px] text-fg-subtle' }, '解析与原句证据'),
+                  h('div', { className: 'flashcard-answer-body' }, activeCard.back),
+                )
               : null,
             h(
               'div',
@@ -1525,63 +1544,82 @@ export function mountAppView(rootEl, controller) {
           h('p', { className: 'm-0 text-sm text-fg-muted' }, cards.length ? '当前课程到期闪卡已全部复习完成！' : '暂无闪卡，可在下方快速创建。'),
         );
 
-    const createForm = h(
-      'form',
-      {
-        className: 'studio-card p-4 flex flex-col gap-3 mt-1',
-        onsubmit: (e) => {
-          e.preventDefault();
-          if (!drafts.cardFront.trim() || !drafts.cardBack.trim()) {
-            controller.notify({ title: '请填写正面问题与背面答案', tone: 'warn' });
-            return;
-          }
-          const firstCue = getSelectedCues(state)[0];
-          void controller.upsertCard({
-            front: drafts.cardFront.trim(),
-            back: drafts.cardBack.trim(),
-            ...(firstCue ? { cueId: firstCue.id, tMs: firstCue.t0Ms } : { tMs: state.focusMs || 0 }),
-          }).then((created) => {
-            if (created) {
-              drafts.cardFront = '';
-              drafts.cardBack = '';
-              controller.setState((prev) => ({ ...prev }));
-            }
-          });
-        },
-      },
-      h('strong', { className: 'text-sm font-semibold text-fg' }, '+ 新建 Leitner 闪卡'),
-      h('input', {
-        type: 'text',
-        id: 'card-front-input',
-        className: 'ui-input',
-        placeholder: '正面（问题 / 概念）',
-        'aria-label': '闪卡正面',
-        value: drafts.cardFront,
-        oninput: (e) => { drafts.cardFront = e.target.value; },
-      }),
-      h('textarea', {
-        id: 'card-back-input',
-        className: 'ui-textarea min-h-[68px]',
-        placeholder: '背面（解答 / 类比 / 公式）',
-        'aria-label': '闪卡背面',
-        value: drafts.cardBack,
-        oninput: (e) => { drafts.cardBack = e.target.value; },
-      }),
-      h(
-        'div',
-        { className: 'flex justify-end' },
-        h('button', { type: 'submit', className: 'btn btn-soft btn-xs' }, '添加闪卡'),
-      ),
-    );
+    const showCreateForm = drafts.showCardCreateForm || cards.length === 0;
+    const createForm = showCreateForm
+      ? h(
+          'form',
+          {
+            className: 'studio-card p-5 flex flex-col gap-3 mt-1',
+            onsubmit: (e) => {
+              e.preventDefault();
+              if (!drafts.cardFront.trim() || !drafts.cardBack.trim()) {
+                controller.notify({ title: '请填写正面问题与背面答案', tone: 'warn' });
+                return;
+              }
+              const firstCue = getSelectedCues(state)[0];
+              void controller.upsertCard({
+                front: drafts.cardFront.trim(),
+                back: drafts.cardBack.trim(),
+                ...(firstCue ? { cueId: firstCue.id, tMs: firstCue.t0Ms } : { tMs: state.focusMs || 0 }),
+              }).then((created) => {
+                if (created) {
+                  drafts.cardFront = '';
+                  drafts.cardBack = '';
+                  drafts.showCardCreateForm = false;
+                  controller.setState((prev) => ({ ...prev }));
+                }
+              });
+            },
+          },
+          h('strong', { className: 'text-sm font-semibold text-fg' }, '新建 Leitner 闪卡'),
+          h('input', {
+            type: 'text',
+            id: 'card-front-input',
+            className: 'ui-input',
+            placeholder: '正面（问题 / 概念）',
+            'aria-label': '闪卡正面',
+            value: drafts.cardFront,
+            oninput: (e) => { drafts.cardFront = e.target.value; },
+          }),
+          h('textarea', {
+            id: 'card-back-input',
+            className: 'ui-textarea min-h-[68px]',
+            placeholder: '背面（解答 / 类比 / 公式）',
+            'aria-label': '闪卡背面',
+            value: drafts.cardBack,
+            oninput: (e) => { drafts.cardBack = e.target.value; },
+          }),
+          h(
+            'div',
+            { className: 'flex justify-end gap-2' },
+            cards.length > 0
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-ghost btn-xs',
+                    onclick: () => {
+                      drafts.showCardCreateForm = false;
+                      controller.setState((prev) => ({ ...prev }));
+                    },
+                  },
+                  '取消',
+                )
+              : null,
+            h('button', { type: 'submit', className: 'btn btn-primary btn-xs' }, '添加闪卡'),
+          ),
+        )
+      : null;
 
     const list = cards.length > 0
       ? h(
           'div',
-          { className: 'studio-card overflow-hidden' },
+          { className: 'flex flex-col mt-2' },
+          h('div', { className: 'text-xs font-medium text-fg-subtle pb-2 border-b border-border' }, `全部闪卡 (${cards.length})`),
           cards.map((c) =>
             h(
               'div',
-              { className: 'flex items-start justify-between gap-3 px-4 py-3 border-b border-border last:border-b-0' },
+              { className: 'flex items-start justify-between gap-3 py-3 px-1 border-b border-border last:border-b-0' },
               h(
                 'div',
                 { className: 'min-w-0' },
@@ -1592,11 +1630,12 @@ export function mountAppView(rootEl, controller) {
                 'button',
                 {
                   type: 'button',
-                  className: 'btn btn-ghost btn-xs',
+                  className: 'btn btn-ghost btn-icon opacity-55 hover:opacity-100 hover:text-err',
                   'aria-label': `删除闪卡 ${c.front}`,
+                  title: '删除闪卡',
                   onclick: () => void controller.deleteCard(c.id),
                 },
-                '删除',
+                phIcon(phTrash, 13),
               ),
             ),
           ),
@@ -1693,21 +1732,21 @@ export function mountAppView(rootEl, controller) {
 
     const renderTermGroup = (title, list, scope) => h(
       'div',
-      { className: 'flex flex-col gap-2' },
-      h('h3', { className: 'm-0 text-xs font-semibold text-fg-muted' }, `${title} (${list.length})`),
+      { className: 'flex flex-col gap-1.5' },
+      h('h3', { className: 'm-0 text-xs font-medium text-fg-subtle pb-1.5 border-b border-border' }, `${title} (${list.length})`),
       list.length === 0
-        ? h('p', { className: 'text-xs text-fg-muted m-0' }, '暂无术语条目。')
+        ? h('p', { className: 'text-xs text-fg-muted m-0 py-2' }, '暂无术语条目。')
         : h(
             'div',
-            { className: 'studio-card overflow-hidden' },
+            { className: 'flex flex-col' },
             list.map((t) =>
               h(
                 'div',
-                { className: 'flex items-start justify-between gap-3 px-4 py-3 border-b border-border last:border-b-0' },
+                { className: 'flex items-start justify-between gap-3 py-3 px-1 border-b border-border last:border-b-0' },
                 h(
                   'div',
                   {},
-                  h('div', { className: 'text-sm text-fg' }, h('strong', {}, t.src), ' → ', h('span', { style: 'color:var(--primary-text)', className: 'font-semibold' }, t.dst)),
+                  h('div', { className: 'text-sm text-fg' }, h('strong', {}, t.src), ' → ', h('span', { style: 'color:var(--accent)', className: 'font-semibold' }, t.dst)),
                   t.note ? h('div', { className: 'text-xs text-fg-muted mt-0.5' }, t.note) : null,
                 ),
                 h(
@@ -1854,24 +1893,24 @@ export function mountAppView(rootEl, controller) {
         )
       : h(
           'div',
-          { className: 'studio-card overflow-hidden' },
+          { className: 'flex flex-col' },
           paired.slice().reverse().map((item) =>
             h(
               'article',
-              { className: 'p-4 border-b border-border last:border-b-0 flex flex-col gap-1' },
+              { className: 'py-3.5 px-1 border-b border-border last:border-b-0 flex flex-col gap-1' },
               h(
                 'div',
                 { className: 'flex items-center gap-2 mono text-xs text-fg-subtle' },
                 h('span', {}, `${formatTimeMs(item.t0Ms)} - ${formatTimeMs(item.t1Ms)}`),
                 h('span', { className: 'pill-badge' }, item.dst ? '已译' : '翻译中...'),
               ),
-              item.dst ? h('div', { className: 'text-[14.5px] font-medium text-fg leading-snug' }, item.dst) : null,
-              item.src ? h('div', { className: 'text-[13px] text-fg-muted leading-snug' }, item.src) : null,
+              item.dst ? h('div', { className: 'text-[15px] font-medium text-fg leading-snug' }, item.dst) : null,
+              item.src ? h('div', { className: 'text-[13.5px] text-fg-muted leading-snug' }, item.src) : null,
               item.ocr
                 ? h(
                     'div',
                     { className: 'cue-ocr-callout' },
-                    h('span', { className: 'inline-flex items-center gap-1 mono text-[10.5px] font-semibold text-fg' }, lucideIcon(FileText, 12), h('span', {}, 'OCR')),
+                    h('span', { className: 'inline-flex items-center gap-1 mono text-[10.5px] font-semibold text-fg' }, phIcon(phFileText, 12), h('span', {}, 'OCR')),
                     h('span', {}, item.ocr),
                   )
                 : null,
@@ -1921,7 +1960,7 @@ export function mountAppView(rootEl, controller) {
                   {
                     className: 'pill-badge tabular',
                     style: selectedCount > 0
-                      ? 'background:var(--primary-soft);color:var(--primary-text);border-color:color-mix(in oklab, var(--primary) 35%, transparent)'
+                      ? 'background:var(--accent-soft);color:var(--accent);font-weight:600'
                       : undefined,
                   },
                   `已选 ${selectedCount} 条字幕`,
@@ -2215,12 +2254,12 @@ export function mountAppView(rootEl, controller) {
       card: '闪卡',
       glossary: '术语',
     };
-    const typeColor = {
-      cue: 'color:var(--primary-text);border-color:color-mix(in oklab, var(--primary) 35%, transparent);background:var(--primary-soft)',
-      note: 'color:var(--rel-prerequisite);border-color:color-mix(in oklab, var(--rel-prerequisite) 35%, transparent);background:color-mix(in oklab, var(--rel-prerequisite) 10%, transparent)',
-      causal: 'color:var(--warn);border-color:color-mix(in oklab, var(--warn) 35%, transparent);background:color-mix(in oklab, var(--warn) 10%, transparent)',
-      card: 'color:var(--ok);border-color:color-mix(in oklab, var(--ok) 35%, transparent);background:color-mix(in oklab, var(--ok) 10%, transparent)',
-      glossary: 'color:var(--rel-visual);border-color:color-mix(in oklab, var(--rel-visual) 35%, transparent);background:color-mix(in oklab, var(--rel-visual) 10%, transparent)',
+    const typeDotColor = {
+      cue: 'var(--rel-derives)',
+      note: 'var(--rel-prerequisite)',
+      causal: 'var(--accent)',
+      card: 'var(--ok)',
+      glossary: 'var(--rel-visual)',
     };
     const close = () =>
       controller.setState((prev) => ({
@@ -2330,8 +2369,13 @@ export function mountAppView(rootEl, controller) {
                   },
                   h(
                     'div',
-                    { className: 'flex flex-wrap items-center gap-1.5 text-xs text-fg-muted' },
-                    h('span', { className: 'pill-badge', style: typeColor[hit.type] || undefined }, typeLabel[hit.type] || hit.type),
+                    { className: 'flex flex-wrap items-center gap-2 text-xs text-fg-muted' },
+                    h(
+                      'span',
+                      { className: 'inline-flex items-center gap-1.5 text-[11.5px] font-medium text-fg-muted' },
+                      h('span', { className: 'w-1.5 h-1.5 rounded-full', style: `background:${typeDotColor[hit.type] || 'var(--fg-subtle)'}`, 'aria-hidden': 'true' }),
+                      h('span', {}, typeLabel[hit.type] || hit.type),
+                    ),
                     h('span', { className: 'font-semibold text-fg' }, hit.courseTitle || hit.courseId || '全局术语表'),
                     typeof hit.tMs === 'number' ? h('span', { className: 'mono text-fg-subtle' }, formatTimeMs(hit.tMs)) : null,
                     hit.matchField ? h('span', { className: 'mono text-fg-subtle opacity-75' }, hit.matchField) : null,
