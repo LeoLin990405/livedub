@@ -221,30 +221,37 @@ The full screenshot set, notes workflow, Obsidian example, and troubleshooting t
 A separated frontend/backend study companion inside Antigravity (full SDD specification in
 [`docs/specs/agy-learning-plugin.md`](docs/specs/agy-learning-plugin.md)):
 
-- **Zero-dependency Stdio MCP backend (`plugins/agy/backend/`).** Exposes `8` model+app tools
+- **Zero-dependency Stdio MCP backend (`plugins/agy/backend/`).** Exposes `9` model+app tools
   (`open_study_pane`, `import_course` with `format: "live"` live-to-course capture,
   `get_lecture_context`, `manage_study_notes`, `manage_glossary`, `manage_flashcards`,
-  `get_live_status`, `search_study_library`, capped at `<= 64 KiB` serialized results), `8` app-only
-  tools (`app_get_bootstrap`, `app_list_cues`, `app_save_note`, `app_delete_note`,
-  `app_save_settings`, `app_manage_flashcards`, `app_poll_live`, `app_manage_course`), `3` dynamic
-  `livedub://course/{courseId}/summary`, `/notes` & `/flashcards` Markdown resource templates, and `4`
-  lecture-grounded MCP prompts (`feynman_explain`, `code_along_exercise`, `recall_quiz_3q`,
-  `chapter_synthesis`), persisting all state atomically in `${PLUGIN_DATA}` (zero `localStorage`).
+  `get_live_status`, `search_study_library`, `manage_causal_graph` with offline rule candidates,
+  cue-quote evidence verification, causal-to-flashcard conversion & Mermaid export; capped at
+  `<= 64 KiB` serialized results), `9` app-only tools (`app_get_bootstrap`, `app_list_cues`,
+  `app_save_note`, `app_delete_note`, `app_save_settings`, `app_manage_flashcards`,
+  `app_poll_live`, `app_manage_course`, `app_manage_causal`), `4` dynamic
+  `livedub://course/{courseId}/summary`, `/notes`, `/flashcards` & `/causal` Markdown resource
+  templates, and `5` lecture-grounded MCP prompts (`feynman_explain`, `code_along_exercise`,
+  `recall_quiz_3q`, `chapter_synthesis`, `extract_causal_graph`), persisting all state atomically
+  in `${PLUGIN_DATA}` (zero `localStorage`).
 - **Isolated single-file MCP App UI (`plugins/agy/frontend/` → `plugins/agy/ui/study.html`).**
   Built with `@modelcontextprotocol/ext-apps`, `zod` `^4.6.7` (0 npm vulnerabilities), and `esbuild`
   inside `plugins/agy/frontend/` (root `package.json` keeps zero dependencies), runs with zero
   `connectDomains` (all UI↔backend calls use `app.callServerTool()`), attaches cue excerpts and
-  `resource_link` context pills via `app.updateModelContext()`, and includes Global Library Search
-  (`🔍 搜索` / `⌘/Ctrl+Shift+F` across cues/notes/cards/glossary), Cards tab Anki TSV export
-  (`导出 Anki (TSV)` with `toggle-aux-pane` fallback), paired live transcript cards, one-click
-  save-live-as-course & live Agent summary, chapter mastery progress bar/toggles, inline course rename
-  & two-step delete, clickable note timestamp jump-to-cue, and keyboard shortcuts
-  (`Space`/`Enter`/`1`/`2`/`3` on flashcards, `/` or `⌘/Ctrl+K` for cue search).
+  `resource_link` context pills via `app.updateModelContext()`, and includes a **Causal Graph
+  (`因果链`) tab** (offline 3-pass rule candidate scan, one-click accept, evidence verification
+  badges, cross-chapter filter, clickable cause/effect timestamp jump-to-cue, Mermaid `.md` export,
+  and one-click `🃏 转深度闪卡`), Global Library Search (`🔍 搜索` / `⌘/Ctrl+Shift+F` across
+  cues/notes/causal/cards/glossary), Cards tab Anki TSV export (`导出 Anki (TSV)` with
+  `toggle-aux-pane` fallback), paired live transcript cards, one-click save-live-as-course & live
+  Agent summary, chapter mastery progress bar/toggles, inline course rename & two-step delete,
+  clickable note timestamp jump-to-cue, and keyboard shortcuts (`Space`/`Enter`/`1`/`2`/`3` on
+  flashcards, `/` or `⌘/Ctrl+K` for cue search).
 - **Four progressive-disclosure skills (`plugins/agy/skills/`).** `livedub-study` (import, library
-  search, Feynman explanations, notes/Obsidian), `livedub-code-along` (3-step workspace exercise),
-  `livedub-recall-review` (Leitner spaced repetition, `flashcards` resource + 3-question check), and
-  `livedub-live-companion` (live transcript Q&A, glossary curation, and `import_course` `format: "live"`
-  capture via `GET /api/live/events`).
+  search, causal graph extraction & verification, Feynman explanations, notes/Obsidian),
+  `livedub-code-along` (3-step workspace exercise), `livedub-recall-review` (Leitner spaced
+  repetition, `flashcards` resource + 3-question check), and `livedub-live-companion` (live
+  transcript Q&A, glossary curation, and `import_course` `format: "live"` capture via
+  `GET /api/live/events`).
 
 ```sh
 # Install self-contained plugin to ~/.gemini/config/plugins/livedub/ (no npm install required)
@@ -271,7 +278,7 @@ cloud used two runs. The same document reports ±10–20% run-to-run variation f
 
 | Path | Contents |
 |---|---|
-| `engine/` | Node engine: protocol, session pipeline, ASR, segmenter, translation, TTS, voice, scheduler, WebSocket server |
+| `engine/` | Node engine: protocol, session pipeline, ASR, segmenter, translation, TTS, voice, scheduler, modular `notes/service.mjs` & `vision/http.mjs`, WebSocket server |
 | `studio/` | Local workbench (HTML/JS, no build step) with player, subtitle stage, notes workspace and replay |
 | `extension/` | Chrome MV3 extension: tab capture, offscreen audio, subtitle overlay, popup, notes |
 | `apps/macos/` | Swift menu-bar app and floating overlay (ScreenCaptureKit, AVFoundation, AppKit) |

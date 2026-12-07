@@ -202,26 +202,30 @@ open apps/macos/build/livedub.app
 采用前后端物理隔离的 Antigravity 客户端伴学工作区（完整 SDD 规范见
 [`docs/specs/agy-learning-plugin.md`](docs/specs/agy-learning-plugin.md)）：
 
-- **零依赖 Stdio MCP 后端（`plugins/agy/backend/`）。** 提供 `8` 个模型+UI 工具（`open_study_pane`、
+- **零依赖 Stdio MCP 后端（`plugins/agy/backend/`）。** 提供 `9` 个模型+UI 工具（`open_study_pane`、
   支持 `format: "live"` 直播转存的 `import_course`、`get_lecture_context`、`manage_study_notes`、
-  `manage_glossary`、`manage_flashcards`、`get_live_status`、`search_study_library`，序列化结果严格
-  `<= 64 KiB`）、`8` 个仅 UI 工具（`app_get_bootstrap`、`app_list_cues`、`app_save_note`、
-  `app_delete_note`、`app_save_settings`、`app_manage_flashcards`、`app_poll_live`、`app_manage_course`）、
-  `3` 个动态 `livedub://course/{courseId}/summary`、`/notes` 与 `/flashcards` Markdown 资源模板，以及
-  `4` 个结合课程上下文的 MCP Prompts（`feynman_explain`、`code_along_exercise`、`recall_quiz_3q`、
-  `chapter_synthesis`）；全部状态原子持久化在 `${PLUGIN_DATA}`（不用 `localStorage`）。
+  `manage_glossary`、`manage_flashcards`、`get_live_status`、`search_study_library`、`manage_causal_graph`
+  支持纯离线规则候选、原句证据校验、转闪卡与 Mermaid 导出，序列化结果严格 `<= 64 KiB`）、`9` 个仅 UI
+  工具（`app_get_bootstrap`、`app_list_cues`、`app_save_note`、`app_delete_note`、`app_save_settings`、
+  `app_manage_flashcards`、`app_poll_live`、`app_manage_course`、`app_manage_causal`）、`4` 类动态
+  `livedub://course/{courseId}/summary`、`/notes`、`/flashcards` 与 `/causal` Markdown 资源模板，
+  以及 `5` 个结合课程上下文的 MCP Prompts（`feynman_explain`、`code_along_exercise`、`recall_quiz_3q`、
+  `chapter_synthesis`、`extract_causal_graph`）；全部状态原子持久化在 `${PLUGIN_DATA}`（不用 `localStorage`）。
 - **隔离单文件 MCP App 前端（`plugins/agy/frontend/` → `plugins/agy/ui/study.html`）。** 基于
   `@modelcontextprotocol/ext-apps`、`zod` `^4.6.7`（0 npm 漏洞）与 `esbuild` 独立打包（根
   `package.json` 仍保持零依赖），零 `connectDomains`（UI↔后端全部走 `app.callServerTool()`），
   勾选字幕通过 `app.updateModelContext()` 同时附着字幕摘录与 `resource_link` 上下文标签，并支持
-  全局跨库搜索弹窗（`🔍 搜索` / `⌘/Ctrl+Shift+F`，按全部/字幕/笔记/闪卡/术语过滤并一键跳转）、
-  闪卡页「导出 Anki (TSV)」（含 `toggle-aux-pane` 回退提示）、直播双语配对卡片、一键「保存直播为课程」与
-  「问 Agent 刚才讲了什么」、章节掌握进度条与完成切换、课程内联重命名与两步确认删除、笔记时间戳点击跳回字幕，
-  以及键盘快捷键（闪卡页 `Space`/`Enter`/`1`/`2`/`3`、字幕页 `/` 或 `⌘/Ctrl+K` 聚焦搜索）。
-- **4 套渐进式学习 Skill（`plugins/agy/skills/`）。** `livedub-study`（课程导入、跨库检索、费曼精讲、笔记与
-  Obsidian）、`livedub-code-along`（3 步工作区代码练习）、`livedub-recall-review`（Leitner
-  间隔复习、`flashcards` 资源与 3 题检验）、`livedub-live-companion`（通过 `GET /api/live/events`
-  实时同传伴学、术语固化与 `import_course` `format: "live"` 直播转课程）。
+  **「因果链」视图**（纯离线 3 阶段规则扫描、一键采纳入库、原句证据核验徽章、跨章筛选、点击因/果节点跳转
+  双语字幕原位、Mermaid `.md` 导出与一键 `🃏 转深度闪卡`）、全局跨库搜索弹窗（`🔍 搜索` /
+  `⌘/Ctrl+Shift+F`，覆盖字幕/笔记/因果链/闪卡/术语并一键跳转）、闪卡页「导出 Anki (TSV)」
+  （含 `toggle-aux-pane` 回退提示）、直播双语配对卡片、一键「保存直播为课程」与「问 Agent 刚才讲了什么」、
+  章节掌握进度条与完成切换、课程内联重命名与两步确认删除、笔记时间戳点击跳回字幕，以及键盘快捷键
+  （闪卡页 `Space`/`Enter`/`1`/`2`/`3`、字幕页 `/` 或 `⌘/Ctrl+K` 聚焦搜索）。
+- **4 套渐进式学习 Skill（`plugins/agy/skills/`）。** `livedub-study`（课程导入、跨库检索、课程因果图谱
+  提炼与核验、费曼精讲、笔记与 Obsidian）、`livedub-code-along`（3 步工作区代码练习）、
+  `livedub-recall-review`（Leitner 间隔复习、`flashcards` 资源与 3 题检验）、
+  `livedub-live-companion`（通过 `GET /api/live/events` 实时同传伴学、术语固化与 `import_course`
+  `format: "live"` 直播转课程）。
 
 ```sh
 # 直接安装预构建自包含插件到 ~/.gemini/config/plugins/livedub/（无需安装 npm 依赖）
@@ -248,7 +252,7 @@ Apple M2 / 16GB。质量档与快速档各一轮干净数据，云端档两轮�
 
 | 路径 | 内容 |
 |---|---|
-| `engine/` | Node 引擎：协议、会话管线、ASR、切分器、翻译、TTS、音色、调度、WebSocket 服务 |
+| `engine/` | Node 引擎：协议、会话管线、ASR、切分器、翻译、TTS、音色、调度、模块化 `notes/service.mjs` 与 `vision/http.mjs`、WebSocket 服务 |
 | `studio/` | 本地工作台（HTML/JS，无构建步骤）：播放器、字幕舞台、笔记工作区、回放 |
 | `extension/` | Chrome MV3 扩展：抓声、offscreen 音频、字幕浮层、popup、笔记 |
 | `apps/macos/` | Swift 菜单栏 App 与悬浮窗（ScreenCaptureKit、AVFoundation、AppKit） |

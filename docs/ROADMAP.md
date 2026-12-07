@@ -2,9 +2,15 @@
 
 ## 已实现（v0.8）
 
+- **Unreleased（`96f9307`）**：**课程内部因果关系图谱（Course Causal Graph）**——
+  MCP 扩展至 `18` 个工具（`manage_causal_graph` + `app_manage_causal`）、`4` 类 `livedub://` 资源模板
+  （`/causal`）与 `5` 个 Prompts（`extract_causal_graph`）；纯离线三阶段规则候选扫描（显式因果连接词 +
+  跨章节前置演进 + 画面 OCR）+ 严格原句/时间戳/方向核验（`strict` 模式拒收编造原句）+ Mermaid `.md`
+  导出 + UI「因果链」标签页及一键「`🃏 转深度闪卡`」闭环。
 - **v0.8**：**Antigravity（`agy`）学习插件（MCP App + 4 Skills）与引擎加固重构**——
-  16 工具零依赖 Stdio MCP Server、3 类动态 `livedub://` 资源模板、4 个 Prompts、4 套渐进披露 Skills，
-  以及 338 KiB 隔离单文件 MCP App UI（课程库、时间轴双语精读、Leitner 间隔重复闪卡、Anki TSV 导出、全库搜索 `🔍`、`import_course format:"live"` 直播转永久课程）；
+  `16` 工具（后于 `96f9307` 扩至 `18` 工具）零依赖 Stdio MCP Server、动态 `livedub://` 资源模板、Prompts、
+  4 套渐进披露 Skills，以及隔离单文件 MCP App UI（课程库、时间轴双语精读、Leitner 间隔重复闪卡、
+  Anki TSV 导出、全库搜索 `🔍`、`import_course format:"live"` 直播转永久课程）；
   Web 工作台 / Chrome 扩展 / macOS `AVAudioUnitTimePitch` 三端配音追赶倍速 `plan.rate` 对齐；
   HTTP Origin/CORS 白名单、IPv6 SSRF 防护、云端流式 ASR 有界缓冲、WS 分片上限、`engine/notes/service.mjs` 与 `engine/vision/http.mjs` 模块化拆分、视觉术语 TTL 精确过期与依赖 0 漏洞清零。
 - **v0.7**：**三端统一设计语言（jade/ink）**——工作台命令面板（⌘K）与双栏笔记工作区、Chrome 扩展浮层/面板/popup 重设计、macOS `NSVisualEffectView` 悬浮窗与即时生效设置窗口、可访问性提升。
