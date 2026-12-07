@@ -27,6 +27,35 @@ const trimZodLocalesPlugin = {
   },
 };
 
+const phosphorSvgAstPlugin = {
+  name: 'phosphor-svg-ast',
+  setup(build) {
+    build.onLoad({ filter: /\.svg$/ }, (args) => {
+      const svg = fs.readFileSync(args.path, 'utf8');
+      const vbMatch = svg.match(/viewBox="([^"]+)"/i);
+      const viewBox = vbMatch ? vbMatch[1] : '0 0 256 256';
+      const shapes = [];
+      const elemRe = /<(path|circle|rect|line|polyline|polygon)\b([^>]*?)\s*\/?>/gi;
+      let match;
+      while ((match = elemRe.exec(svg)) !== null) {
+        const tag = match[1].toLowerCase();
+        const attrText = match[2];
+        const attrs = {};
+        const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*"([^"]*)"/g;
+        let am;
+        while ((am = attrRe.exec(attrText)) !== null) {
+          attrs[am[1]] = am[2];
+        }
+        shapes.push([tag, attrs]);
+      }
+      return {
+        contents: `export default ${JSON.stringify({ viewBox, shapes })};`,
+        loader: 'js',
+      };
+    });
+  },
+};
+
 const jsResult = await esbuild.build({
   entryPoints: [ENTRY_JS],
   bundle: true,
@@ -35,7 +64,7 @@ const jsResult = await esbuild.build({
   target: ['es2022'],
   minify: true,
   write: false,
-  plugins: [trimZodLocalesPlugin],
+  plugins: [trimZodLocalesPlugin, phosphorSvgAstPlugin],
 });
 
 const tmpCssDir = fs.mkdtempSync(path.join(os.tmpdir(), 'livedub-tw-'));

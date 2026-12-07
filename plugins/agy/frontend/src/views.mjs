@@ -1,20 +1,27 @@
+import phSearch from '@phosphor-icons/core/assets/duotone/magnifying-glass-duotone.svg';
+import phSparkles from '@phosphor-icons/core/assets/duotone/sparkle-duotone.svg';
+import phScan from '@phosphor-icons/core/assets/duotone/scan-duotone.svg';
+import phCards from '@phosphor-icons/core/assets/duotone/cards-duotone.svg';
+import phPlus from '@phosphor-icons/core/assets/duotone/plus-duotone.svg';
+import phSettings from '@phosphor-icons/core/assets/duotone/gear-six-duotone.svg';
+import phDownload from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg';
+import phArrowRight from '@phosphor-icons/core/assets/duotone/arrow-right-duotone.svg';
+import phCheck from '@phosphor-icons/core/assets/duotone/check-duotone.svg';
+import phClose from '@phosphor-icons/core/assets/duotone/x-duotone.svg';
+import phFileText from '@phosphor-icons/core/assets/duotone/file-text-duotone.svg';
+import phPencil from '@phosphor-icons/core/assets/duotone/pencil-simple-duotone.svg';
+import phTrash from '@phosphor-icons/core/assets/duotone/trash-duotone.svg';
+import phGradCap from '@phosphor-icons/core/assets/duotone/graduation-cap-duotone.svg';
+import phSubtitles from '@phosphor-icons/core/assets/duotone/subtitles-duotone.svg';
+import phNotePencil from '@phosphor-icons/core/assets/duotone/note-pencil-duotone.svg';
+import phGitBranch from '@phosphor-icons/core/assets/duotone/git-branch-duotone.svg';
+import phTranslate from '@phosphor-icons/core/assets/duotone/translate-duotone.svg';
+import phBroadcast from '@phosphor-icons/core/assets/duotone/broadcast-duotone.svg';
 import {
-  Search,
-  Sparkles,
-  ScanLine,
-  Layers,
-  Plus,
-  Settings,
-  Download,
-  ArrowRight,
-  Check,
-  X,
-  FileText,
-  Pencil,
-  Trash2,
-  BookOpen,
-  GraduationCap,
-} from 'lucide';
+  renderEmptyLibraryIllustration,
+  renderDeckCompleteIllustration,
+  renderLiveIdleIllustration,
+} from './illustrations.mjs';
 import {
   TABS,
   getDueFlashcards,
@@ -33,8 +40,17 @@ const TAB_LABELS = {
   live: '直播',
 };
 
-function lucideIcon(iconNode, size = 15, strokeWidth = 1.9) {
-  if (!Array.isArray(iconNode) || typeof document.createElementNS !== 'function') {
+const TAB_ICONS = {
+  cues: phSubtitles,
+  notes: phNotePencil,
+  causal: phGitBranch,
+  cards: phCards,
+  glossary: phTranslate,
+  live: phBroadcast,
+};
+
+function phIcon(asset, size = 15) {
+  if (!asset || !Array.isArray(asset.shapes) || typeof document.createElementNS !== 'function') {
     return h('span', { className: 'ui-icon', 'aria-hidden': 'true' });
   }
   const svgNS = 'http://www.w3.org/2000/svg';
@@ -42,20 +58,42 @@ function lucideIcon(iconNode, size = 15, strokeWidth = 1.9) {
   svg.setAttribute('class', 'ui-icon');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', String(strokeWidth));
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('viewBox', asset.viewBox || '0 0 256 256');
+  svg.setAttribute('fill', 'currentColor');
   svg.setAttribute('aria-hidden', 'true');
-  for (const [shapeTag, attrs] of iconNode) {
+  for (const [shapeTag, attrs] of asset.shapes) {
     const child = document.createElementNS(svgNS, shapeTag);
     for (const [k, v] of Object.entries(attrs || {})) {
       child.setAttribute(k, String(v));
     }
     svg.appendChild(child);
   }
+  return svg;
+}
+
+function causalBeamLine() {
+  if (typeof document.createElementNS !== 'function') return null;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('class', 'causal-beam-line');
+  svg.setAttribute('viewBox', '0 0 48 4');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const track = document.createElementNS(svgNS, 'line');
+  track.setAttribute('x1', '0');
+  track.setAttribute('y1', '2');
+  track.setAttribute('x2', '48');
+  track.setAttribute('y2', '2');
+  track.setAttribute('class', 'causal-beam-track');
+  const pulse = document.createElementNS(svgNS, 'line');
+  pulse.setAttribute('x1', '0');
+  pulse.setAttribute('y1', '2');
+  pulse.setAttribute('x2', '48');
+  pulse.setAttribute('y2', '2');
+  pulse.setAttribute('class', 'causal-beam-pulse');
+  svg.appendChild(track);
+  svg.appendChild(pulse);
   return svg;
 }
 
@@ -259,7 +297,7 @@ export function mountAppView(rootEl, controller) {
     return h(
       'header',
       { className: 'mobile-topbar' },
-      h('span', { className: 'brand-tile', 'aria-hidden': 'true' }, lucideIcon(GraduationCap, 15)),
+      h('span', { className: 'brand-tile', 'aria-hidden': 'true' }, phIcon(phGradCap, 16)),
       h(
         'select',
         {
@@ -300,7 +338,7 @@ export function mountAppView(rootEl, controller) {
           title: '跨库搜索 (⌘/Ctrl+Shift+F)',
           onclick: openSearchModal,
         },
-        lucideIcon(Search, 14),
+        phIcon(phSearch, 14),
         h('span', { className: 'sr-only' }, '搜索'),
       ),
       h(
@@ -312,7 +350,7 @@ export function mountAppView(rootEl, controller) {
           title: '导入课程',
           onclick: openImportModal,
         },
-        lucideIcon(Plus, 15),
+        phIcon(phPlus, 15),
       ),
       h(
         'button',
@@ -323,7 +361,7 @@ export function mountAppView(rootEl, controller) {
           title: '设置',
           onclick: openSettingsModal,
         },
-        lucideIcon(Settings, 15),
+        phIcon(phSettings, 15),
       ),
     );
   }
@@ -348,7 +386,7 @@ export function mountAppView(rootEl, controller) {
         h(
           'div',
           { className: 'flex items-center gap-2.5 min-w-0' },
-          h('span', { className: 'brand-tile', 'aria-hidden': 'true' }, lucideIcon(GraduationCap, 16)),
+          h('span', { className: 'brand-tile', 'aria-hidden': 'true' }, phIcon(phGradCap, 16)),
           h('div', { className: 'flex flex-col min-w-0' },
             h('strong', { className: 'text-[14px] font-semibold leading-tight tracking-tight text-fg truncate' }, 'LiveDub'),
             h('span', { className: 'text-[11px] text-fg-subtle leading-tight' }, 'Lecture Studio'),
@@ -378,7 +416,7 @@ export function mountAppView(rootEl, controller) {
           title: '跨库搜索 (⌘/Ctrl+Shift+F)',
           onclick: openSearchModal,
         },
-        h('span', { className: 'inline-flex items-center gap-2 text-[12.5px]' }, lucideIcon(Search, 14), h('span', {}, '跨库搜索...')),
+        h('span', { className: 'inline-flex items-center gap-2 text-[12.5px]' }, phIcon(phSearch, 14), h('span', {}, '跨库搜索...')),
         h('kbd', { className: 'kbd-cap' }, '⌘⇧F'),
       ),
       h(
@@ -392,7 +430,7 @@ export function mountAppView(rootEl, controller) {
             className: 'btn btn-ghost btn-xs px-2 text-[12px]',
             onclick: openImportModal,
           },
-          lucideIcon(Plus, 13),
+          phIcon(phPlus, 13),
           h('span', {}, '导入'),
         ),
       ),
@@ -445,7 +483,7 @@ export function mountAppView(rootEl, controller) {
             'aria-label': '打开设置',
             onclick: openSettingsModal,
           },
-          lucideIcon(Settings, 14),
+          phIcon(phSettings, 14),
           h('span', {}, '工作区设置'),
         ),
       ),
@@ -513,6 +551,7 @@ export function mountAppView(rootEl, controller) {
               tabindex: selected ? '0' : '-1',
               onclick: () => controller.setTab(tab),
             },
+            TAB_ICONS[tab] ? h('span', { className: 'tab-icon', 'aria-hidden': 'true' }, phIcon(TAB_ICONS[tab], 14)) : null,
             h('span', {}, TAB_LABELS[tab]),
             badge !== null && badge > 0
               ? h('span', { className: 'tab-badge tabular' }, String(badge))
@@ -526,8 +565,8 @@ export function mountAppView(rootEl, controller) {
   function renderEmptyCourseState() {
     return h(
       'div',
-      { className: 'studio-card flex flex-col items-center text-center py-12 px-6 gap-3.5' },
-      h('span', { className: 'brand-tile w-10 h-10 rounded-xl' }, lucideIcon(BookOpen, 19)),
+      { className: 'studio-card flex flex-col items-center text-center py-10 px-6 gap-3.5' },
+      renderEmptyLibraryIllustration(),
       h('h2', { className: 'text-lg font-semibold tracking-tight m-0 text-fg' }, '欢迎使用 LiveDub 双语研习工作区'),
       h(
         'p',
@@ -540,7 +579,7 @@ export function mountAppView(rootEl, controller) {
         h(
           'button',
           { type: 'button', className: 'btn btn-primary', onclick: openImportModal },
-          lucideIcon(Plus, 14),
+          phIcon(phPlus, 14),
           h('span', {}, '导入第一门课程'),
         ),
         h(
@@ -639,7 +678,7 @@ export function mountAppView(rootEl, controller) {
                     controller.setState((prev) => ({ ...prev }));
                   },
                 },
-                lucideIcon(Pencil, 13),
+                phIcon(phPencil, 13),
                 h('span', { className: 'hidden sm:inline' }, '重命名'),
               ),
               isConfirmingDelete
@@ -680,7 +719,7 @@ export function mountAppView(rootEl, controller) {
                         controller.setState((prev) => ({ ...prev }));
                       },
                     },
-                    lucideIcon(Trash2, 13),
+                    phIcon(phTrash, 13),
                     h('span', { className: 'hidden sm:inline' }, '删除'),
                   ),
             )
@@ -747,7 +786,7 @@ export function mountAppView(rootEl, controller) {
                   title: isDone ? '已完成（点击取消）' : '标记为已完成',
                   onclick: () => void controller.toggleChapterCompleted(ch.id),
                 },
-                lucideIcon(Check, 13),
+                phIcon(phCheck, 13),
               ),
             );
           }),
@@ -765,18 +804,24 @@ export function mountAppView(rootEl, controller) {
           void controller.loadCues(0, q);
         },
       },
-      h('input', {
-        type: 'search',
-        id: 'cue-search-input',
-        className: 'ui-input flex-1 min-w-0',
-        placeholder: '筛选本课双语字幕 / OCR... (按 / 或 Ctrl+K 聚焦)',
-        'aria-label': '搜索双语字幕',
-        value: drafts.cueQuery,
-        oninput: (e) => {
-          drafts.cueQuery = e.target.value;
-        },
-      }),
-      h('button', { type: 'submit', className: 'btn btn-soft btn-xs' }, lucideIcon(Search, 13), h('span', {}, '搜索')),
+      h(
+        'div',
+        { className: 'search-field-wrap' },
+        h('span', { className: 'search-field-icon', 'aria-hidden': 'true' }, phIcon(phSearch, 14)),
+        h('input', {
+          type: 'search',
+          id: 'cue-search-input',
+          className: 'ui-input',
+          placeholder: '筛选本课双语字幕 / OCR 幻灯片...',
+          'aria-label': '搜索双语字幕',
+          value: drafts.cueQuery,
+          oninput: (e) => {
+            drafts.cueQuery = e.target.value;
+          },
+        }),
+        h('kbd', { className: 'kbd-cap search-field-kbd text-fg-subtle', 'aria-hidden': 'true' }, '/'),
+      ),
+      h('button', { type: 'submit', className: 'btn btn-soft btn-xs' }, '搜索'),
       state.cuesPage.query
         ? h(
             'button',
@@ -842,7 +887,7 @@ export function mountAppView(rootEl, controller) {
                   ? h(
                       'div',
                       { className: 'cue-ocr-callout' },
-                      h('span', { className: 'inline-flex items-center gap-1 mono text-[10.5px] font-semibold text-fg' }, lucideIcon(FileText, 12), h('span', {}, 'OCR')),
+                      h('span', { className: 'inline-flex items-center gap-1 mono text-[10.5px] font-semibold text-fg' }, phIcon(phFileText, 12), h('span', {}, 'OCR')),
                       h('span', {}, cue.ocr),
                     )
                   : null,
@@ -912,7 +957,7 @@ export function mountAppView(rootEl, controller) {
             controller.setState((prev) => ({ ...prev, editingNoteId: null }));
           },
         },
-        lucideIcon(Plus, 14),
+        phIcon(phPlus, 14),
         h('span', {}, '新建笔记'),
       ),
       h(
@@ -922,7 +967,7 @@ export function mountAppView(rootEl, controller) {
         h(
           'button',
           { type: 'button', className: 'btn btn-primary btn-xs', onclick: () => void controller.exportAndOpenMarkdown() },
-          lucideIcon(Download, 13),
+          phIcon(phDownload, 13),
           h('span', {}, '导出并打开 Markdown'),
         ),
       ),
@@ -1142,7 +1187,7 @@ export function mountAppView(rootEl, controller) {
             className: 'btn btn-soft btn-xs',
             onclick: () => void controller.scanCausalCandidates(),
           },
-          lucideIcon(ScanLine, 13),
+          phIcon(phScan, 13),
           h('span', {}, '扫描规则候选'),
         ),
         h(
@@ -1153,7 +1198,7 @@ export function mountAppView(rootEl, controller) {
             className: 'btn btn-soft btn-xs',
             onclick: () => void controller.exportCausalMermaid(),
           },
-          lucideIcon(Download, 13),
+          phIcon(phDownload, 13),
           h('span', {}, '导出 Mermaid (.md)'),
         ),
         h(
@@ -1164,7 +1209,7 @@ export function mountAppView(rootEl, controller) {
             className: 'btn btn-primary btn-xs',
             onclick: () => void controller.sendCausalExtractPrompt(),
           },
-          lucideIcon(Sparkles, 13),
+          phIcon(phSparkles, 13),
           h('span', {}, '让 Agent 提炼因果链'),
         ),
       ),
@@ -1196,7 +1241,7 @@ export function mountAppView(rootEl, controller) {
                       className: 'inline-flex items-center gap-1 text-xs font-medium',
                       style: `color:${link.verified !== false ? 'var(--ok)' : 'var(--warn)'}`,
                     },
-                    link.verified !== false ? [lucideIcon(Check, 12), h('span', {}, '原句已核验')] : '待核验',
+                    link.verified !== false ? [phIcon(phCheck, 12), h('span', {}, '原句已核验')] : '待核验',
                   ),
                   link.crossChapter
                     ? h('span', { className: 'pill-badge', style: 'color:var(--primary-text);border-color:color-mix(in oklab, var(--primary) 30%, transparent)' }, '跨章节')
@@ -1214,7 +1259,7 @@ export function mountAppView(rootEl, controller) {
                       title: '将该因果链转为 Leitner 理解问答闪卡',
                       onclick: () => void controller.causalToFlashcard(link.id),
                     },
-                    lucideIcon(Layers, 13),
+                    phIcon(phCards, 13),
                     h('span', {}, '转深度闪卡'),
                   ),
                   h(
@@ -1224,7 +1269,7 @@ export function mountAppView(rootEl, controller) {
                       className: 'btn btn-ghost btn-xs text-err',
                       onclick: () => void controller.deleteCausalLink(link.id),
                     },
-                    lucideIcon(Trash2, 13),
+                    phIcon(phTrash, 13),
                     h('span', {}, '删除'),
                   ),
                 ),
@@ -1252,7 +1297,8 @@ export function mountAppView(rootEl, controller) {
                 h(
                   'div',
                   { className: 'causal-bridge', 'aria-hidden': 'true' },
-                  h('span', { className: 'causal-bridge-dot' }, lucideIcon(ArrowRight, 13)),
+                  causalBeamLine(),
+                  h('span', { className: 'causal-bridge-dot' }, phIcon(phArrowRight, 13)),
                 ),
                 h(
                   'button',
@@ -1319,7 +1365,7 @@ export function mountAppView(rootEl, controller) {
                     { className: 'text-[13px] font-medium mt-1.5 flex flex-wrap items-center gap-1.5 text-fg' },
                     h('span', { className: 'mono text-xs text-fg-subtle' }, formatTimeMs(cand.cause?.tMs ?? 0)),
                     h('span', {}, cand.cause?.label || ''),
-                    lucideIcon(ArrowRight, 12),
+                    phIcon(phArrowRight, 12),
                     h('span', { className: 'mono text-xs text-fg-subtle' }, formatTimeMs(cand.effect?.tMs ?? 0)),
                     h('span', {}, cand.effect?.label || ''),
                   ),
@@ -1332,7 +1378,7 @@ export function mountAppView(rootEl, controller) {
                     className: 'btn btn-primary btn-xs',
                     onclick: () => void controller.acceptCausalCandidate(cand),
                   },
-                  lucideIcon(Check, 13),
+                  phIcon(phCheck, 13),
                   h('span', {}, '采纳入库'),
                 ),
               ),
@@ -1385,7 +1431,7 @@ export function mountAppView(rootEl, controller) {
           className: 'btn btn-soft btn-xs',
           onclick: () => void controller.exportAnkiTsv(),
         },
-        lucideIcon(Download, 13),
+        phIcon(phDownload, 13),
         h('span', {}, '导出 Anki (TSV)'),
       ),
     );
@@ -1474,8 +1520,9 @@ export function mountAppView(rootEl, controller) {
         )
       : h(
           'div',
-          { className: 'studio-card py-8 px-4 text-center text-sm text-fg-muted' },
-          cards.length ? '当前课程到期闪卡已全部复习完成！' : '暂无闪卡，可在下方快速创建。',
+          { className: 'studio-card flex flex-col items-center py-9 px-4 text-center gap-3' },
+          renderDeckCompleteIllustration(),
+          h('p', { className: 'm-0 text-sm text-fg-muted' }, cards.length ? '当前课程到期闪卡已全部复习完成！' : '暂无闪卡，可在下方快速创建。'),
         );
 
     const createForm = h(
@@ -1799,7 +1846,12 @@ export function mountAppView(rootEl, controller) {
     );
 
     const pairedFeed = paired.length === 0
-      ? h('div', { className: 'studio-card py-8 px-4 text-center text-sm text-fg-muted' }, '暂无实时双语同传字幕片段。')
+      ? h(
+          'div',
+          { className: 'studio-card flex flex-col items-center py-9 px-4 text-center gap-3' },
+          renderLiveIdleIllustration(),
+          h('p', { className: 'm-0 text-sm text-fg-muted' }, '暂无实时双语同传字幕片段。'),
+        )
       : h(
           'div',
           { className: 'studio-card overflow-hidden' },
@@ -1956,7 +2008,7 @@ export function mountAppView(rootEl, controller) {
           'div',
           { className: 'flex items-center justify-between gap-2' },
           h('h2', { id: 'import-modal-title', className: 'm-0 text-base font-semibold text-fg' }, '导入课程'),
-          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, lucideIcon(X, 15)),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, phIcon(phClose, 15)),
         ),
         h(
           'label',
@@ -2079,7 +2131,7 @@ export function mountAppView(rootEl, controller) {
           'div',
           { className: 'flex items-center justify-between gap-2' },
           h('h2', { id: 'settings-modal-title', className: 'm-0 text-base font-semibold text-fg' }, 'LiveDub 设置'),
-          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, lucideIcon(X, 15)),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, phIcon(phClose, 15)),
         ),
         h(
           'div',
@@ -2205,7 +2257,7 @@ export function mountAppView(rootEl, controller) {
               void controller.searchLibrary(drafts.libraryQuery, search.scope || 'all');
             },
           },
-          lucideIcon(Search, 16),
+          phIcon(phSearch, 16),
           h('input', {
             type: 'search',
             id: 'library-search-input',
@@ -2216,7 +2268,7 @@ export function mountAppView(rootEl, controller) {
             oninput: (e) => { drafts.libraryQuery = e.target.value; },
           }),
           h('button', { type: 'submit', className: 'btn btn-primary btn-xs', disabled: Boolean(search.loading) }, search.loading ? '搜索中...' : '搜索'),
-          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, lucideIcon(X, 15)),
+          h('button', { type: 'button', className: 'btn btn-ghost btn-icon', 'aria-label': '关闭', onclick: close }, phIcon(phClose, 15)),
         ),
         h(
           'div',
@@ -2324,7 +2376,7 @@ export function mountAppView(rootEl, controller) {
               'aria-label': '关闭提示',
               onclick: () => controller.dismissToast(t.id),
             },
-            lucideIcon(X, 13),
+            phIcon(phClose, 13),
           ),
         ),
       ),

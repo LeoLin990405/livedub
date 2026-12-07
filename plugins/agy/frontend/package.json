@@ -10,9 +10,9 @@
     "@modelcontextprotocol/ext-apps": "^1.0.0"
   },
   "devDependencies": {
+    "@phosphor-icons/core": "^2.1.1",
     "@tailwindcss/cli": "^4.3.5",
     "esbuild": "^0.25.0",
-    "lucide": "^1.88.0",
     "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
   }

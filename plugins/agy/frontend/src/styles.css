@@ -166,6 +166,35 @@
     vertical-align: middle;
   }
 
+  /* Origin UI Search Field Wrapper */
+  .search-field-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .search-field-icon {
+    position: absolute;
+    left: 11px;
+    color: var(--fg-subtle);
+    pointer-events: none;
+    display: inline-flex;
+  }
+
+  .search-field-wrap .ui-input {
+    width: 100%;
+    padding-left: 34px;
+    padding-right: 48px;
+  }
+
+  .search-field-kbd {
+    position: absolute;
+    right: 9px;
+    pointer-events: none;
+  }
+
   /* Buttons with crisp tactile surface depth */
   .btn {
     display: inline-flex;
@@ -531,6 +560,7 @@
       gap: 3px;
     }
 
+    .tab-icon,
     .tab-badge {
       display: none;
     }
@@ -724,10 +754,27 @@
     gap: 8px;
   }
 
-  /* Spatial Dot-Grid Causal Graph Canvas */
+  /* Spatial Dot-Grid Causal Graph Canvas + Magic UI AnimatedBeam */
+  @keyframes beam-flow {
+    from {
+      stroke-dashoffset: 32;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
   .causal-card,
   .causal-cand-row {
     --rel-color: var(--primary);
+  }
+
+  .causal-card {
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .causal-card:hover {
+    border-color: color-mix(in oklab, var(--rel-color) 40%, var(--border-strong));
   }
 
   .causal-card[data-relation="motivates"],
@@ -780,9 +827,9 @@
     background-image: radial-gradient(color-mix(in oklab, var(--fg) 10%, transparent) 1px, transparent 1px);
     background-size: 14px 14px;
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: 1fr 48px 1fr;
     align-items: stretch;
-    gap: 10px;
+    gap: 4px;
   }
 
   .causal-node-tile {
@@ -806,29 +853,69 @@
   }
 
   .causal-bridge {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
     color: var(--rel-color);
   }
 
+  .causal-beam-line {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 2px;
+    transform: translateY(-50%);
+    width: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .causal-beam-track {
+    stroke: color-mix(in oklab, var(--rel-color) 25%, var(--border));
+    stroke-width: 2;
+  }
+
+  .causal-beam-pulse {
+    stroke: var(--rel-color);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-dasharray: 10 22;
+    animation: beam-flow 1.8s linear infinite;
+  }
+
   .causal-bridge-dot {
+    position: relative;
+    z-index: 1;
     width: 28px;
     height: 28px;
     border-radius: 999px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid color-mix(in oklab, var(--rel-color) 35%, transparent);
+    border: 1px solid color-mix(in oklab, var(--rel-color) 42%, transparent);
     background: var(--card);
-    box-shadow: var(--shadow-btn);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--rel-color) 11%, transparent), var(--shadow-btn);
   }
 
   @media (max-width: 720px) {
     .causal-canvas {
       grid-template-columns: 1fr;
-      gap: 7px;
+      gap: 4px;
       padding: 12px;
+    }
+
+    .causal-bridge {
+      height: 30px;
+    }
+
+    .causal-beam-line {
+      width: 34px;
+      height: 4px;
+      inset-inline: auto;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%) rotate(90deg);
     }
 
     .causal-bridge-dot .ui-icon {
@@ -874,9 +961,20 @@
     border: 1px solid var(--border);
     background: var(--card);
     box-shadow: var(--shadow-card);
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .flashcard-face::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--primary), #22d3ee, transparent);
+    opacity: 0.75;
   }
 
   /* Raycast-Style Command Modal & Dialogs */
