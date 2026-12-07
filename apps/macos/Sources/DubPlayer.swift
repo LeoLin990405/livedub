@@ -18,10 +18,17 @@ final class DubPlayer {
     /// 引擎默认配音采样率（config.tts.sampleRate）
     static let sampleRate: Double = 24_000
 
+    /// 将引擎下发的追赶倍率钳制到 [0.5, 2.0]；无效/非正数/nil 回退 1.0。
+    static func clampRate(_ raw: Double?) -> Double {
+        guard let value = raw, value.isFinite, value > 0 else { return 1.0 }
+        return min(2.0, max(0.5, value))
+    }
+
     var onLog: ((String) -> Void)?
 
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
+    private let timePitch = AVAudioUnitTimePitch()
     private let format: AVAudioFormat
     private var graphReady = false
     private var enabled = false
@@ -38,6 +45,7 @@ final class DubPlayer {
         let startMs: Double
         let buffer: AVAudioPCMBuffer
         let durationMs: Double
+        let rate: Double
     }
 
     init() {
@@ -50,10 +58,12 @@ final class DubPlayer {
             fatalError("无法创建 24kHz mono 音频格式")
         }
         self.format = format
+        timePitch.pitch = 0
     }
 
     var isEnabled: Bool { enabled }
     var isPlaying: Bool { player.isPlaying }
+    var currentPlaybackRate: Double { Double(timePitch.rate) }
 
     /// 由 App 在音频采集启动时设置（与 ScreenAudioCapture.sessionStartHostTime 同一时基）。
     func setSessionStartUptime(_ uptime: Double) {
@@ -82,7 +92,12 @@ final class DubPlayer {
             onLog?("[dub] 无法把配音块转为 AVAudioPCMBuffer（\(chunk.samples.count) 采样 @ \(chunk.sampleRate)Hz）")
             return
         }
-        pending.append(PendingChunk(startMs: chunk.startMs, buffer: buffer, durationMs: chunk.durationMs))
+        pending.append(PendingChunk(
+            startMs: chunk.startMs,
+            buffer: buffer,
+            durationMs: chunk.durationMs,
+            rate: DubPlayer.clampRate(chunk.rate)
+        ))
         pending.sort { $0.startMs < $1.startMs }
         ensureTimer()
         drain()
@@ -157,6 +172,7 @@ final class DubPlayer {
                 stopTimer()
                 return
             }
+            timePitch.rate = Float(DubPlayer.clampRate(first.rate))
             player.scheduleBuffer(first.buffer, at: nil, options: [], completionHandler: nil)
             if !player.isPlaying { player.play() }
             playedChunks += 1
@@ -167,8 +183,11 @@ final class DubPlayer {
 
     private func ensureEngineStarted() -> Bool {
         if !graphReady {
+            timePitch.pitch = 0
             engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
+            engine.attach(timePitch)
+            engine.connect(player, to: timePitch, format: format)
+            engine.connect(timePitch, to: engine.mainMixerNode, format: format)
             engine.prepare()
             graphReady = true
         }

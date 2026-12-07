@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -732,9 +733,191 @@ test('app-controller v1.2: toggleChapterCompleted, renameCourse, deleteCourse, s
   assert.ok(bootstrapCalls > beforeDeleteBootstrap, 'deleteCourse must reload bootstrap');
 });
 
+test('app-controller v1.3: searchLibrary, openSearchResult, exportAnkiTsv (-32601 fallback)', async () => {
+  const { createController } = await import('../plugins/agy/frontend/src/app-controller.mjs');
+
+  const toolCalls = [];
+  let activeCourseId = 'c1';
+  const c2Cues = Array.from({ length: 70 }, (_, i) => ({
+    id: `c2-cue-${i + 1}`,
+    t0Ms: i * 1000,
+    t1Ms: i * 1000 + 800,
+    src: `Course 2 line ${i + 1}`,
+    dst: `课程2台词 ${i + 1}`,
+  }));
+
+  const makeMockApp = (requestImpl) => ({
+    ontoolinput: null,
+    ontoolresult: null,
+    ontoolcancelled: null,
+    onhostcontextchanged: null,
+    async connect() {},
+    getHostContext() { return { theme: 'light' }; },
+    getHostCapabilities() { return { message: {}, updateModelContext: {}, serverTools: {} }; },
+    async updateModelContext() { return {}; },
+    async sendMessage() { return {}; },
+    async request(req, _schema) {
+      if (requestImpl) return requestImpl(req);
+      return {};
+    },
+    async callServerTool({ name, arguments: args }) {
+      toolCalls.push({ name, args });
+      if (name === 'app_get_bootstrap') {
+        activeCourseId = args?.courseId || 'c1';
+        return {
+          structuredContent: {
+            ok: true,
+            courses: [
+              { id: 'c1', title: 'Course One', cueCount: 10 },
+              { id: 'c2', title: 'Course Two', cueCount: 70 },
+            ],
+            activeCourse: {
+              id: activeCourseId,
+              title: activeCourseId === 'c2' ? 'Course Two' : 'Course One',
+              cueCount: activeCourseId === 'c2' ? 70 : 10,
+              chapters: [],
+            },
+            notes: activeCourseId === 'c2'
+              ? [{ id: 'n-c2-1', courseId: 'c2', tMs: 5000, title: 'Note C2', body: 'Body C2' }]
+              : [],
+            glossary: { global: [{ src: 'backprop', dst: '反向传播' }], byCourse: {} },
+            flashcardsSummary: { total: 0, dueCount: 0, boxCounts: {} },
+            settings: { theme: 'auto', langFrom: 'en', langTo: 'zh', engineUrl: 'http://127.0.0.1:8787', obsidian: { enabled: false } },
+            live: { engineOnline: false, activeSessions: 0, latestSeq: 0 },
+          },
+        };
+      }
+      if (name === 'app_list_cues') {
+        const offset = args.offset ?? 0;
+        const limit = args.limit ?? 50;
+        const list = args.courseId === 'c2' ? c2Cues : [{ id: 'c1-cue-1', t0Ms: 1000, t1Ms: 2000, src: 'Intro', dst: '介绍' }];
+        return {
+          structuredContent: {
+            ok: true,
+            courseId: args.courseId,
+            total: list.length,
+            offset,
+            limit,
+            items: list.slice(offset, offset + limit),
+          },
+        };
+      }
+      if (name === 'search_study_library') {
+        return {
+          structuredContent: {
+            ok: true,
+            query: args.query,
+            scope: args.scope || 'all',
+            totalHits: 4,
+            results: [
+              { type: 'cue', courseId: 'c2', courseTitle: 'Course Two', id: 'c2-cue-60', tMs: 59000, snippet: 'Course 2 line 60', matchField: 'src' },
+              { type: 'note', courseId: 'c2', courseTitle: 'Course Two', id: 'n-c2-1', tMs: 5000, title: 'Note C2', snippet: 'Body C2', matchField: 'body' },
+              { type: 'card', courseId: 'c1', courseTitle: 'Course One', id: 'card-1', snippet: 'Q1', matchField: 'front' },
+              { type: 'glossary', courseId: null, courseTitle: '全局术语表', snippet: 'backprop = 反向传播', matchField: 'src' },
+            ],
+            truncated: false,
+          },
+        };
+      }
+      if (name === 'app_manage_flashcards') {
+        if (args.action === 'export_anki_tsv') {
+          return {
+            structuredContent: {
+              ok: true,
+              action: 'export_anki_tsv',
+              courseId: args.courseId,
+              cardCount: 3,
+              path: '/tmp/course-one-flashcards-2026-12-07.tsv',
+              uri: 'file:///tmp/course-one-flashcards-2026-12-07.tsv',
+              bytes: 256,
+              preview: '#separator:tab\n#html:false\n',
+            },
+          };
+        }
+        return { structuredContent: { ok: true, cards: [] } };
+      }
+      return { structuredContent: { ok: true } };
+    },
+  });
+
+  const controller = createController({ app: makeMockApp() });
+  await controller.init();
+  assert.equal(controller.getState().activeCourseId, 'c1');
+
+  // 1. searchLibrary calls search_study_library({ query, scope, limit: 30 }) and populates state.librarySearch
+  controller.setState((prev) => ({
+    ...prev,
+    modals: { ...prev.modals, searchOpen: true },
+  }));
+  const searchRes = await controller.searchLibrary('gradient', 'cues');
+  assert.ok(searchRes);
+  const searchCall = toolCalls.find((c) => c.name === 'search_study_library');
+  assert.ok(searchCall, 'should call search_study_library');
+  assert.deepEqual(searchCall.args, { query: 'gradient', scope: 'cues', limit: 30 });
+  assert.equal(controller.getState().librarySearch.query, 'gradient');
+  assert.equal(controller.getState().librarySearch.scope, 'cues');
+  assert.equal(controller.getState().librarySearch.totalHits, 4);
+  assert.equal(controller.getState().librarySearch.results.length, 4);
+
+  // 2. openSearchResult: cue -> switches course if different, navigates to cues + jumpToCueTimestamp, closes modal
+  await controller.openSearchResult({ type: 'cue', courseId: 'c2', id: 'c2-cue-60', tMs: 59000 });
+  assert.equal(controller.getState().activeCourseId, 'c2');
+  assert.equal(controller.getState().tab, 'cues');
+  assert.equal(controller.getState().focusMs, 59000);
+  assert.equal(controller.getState().modals.searchOpen, false);
+  assert.equal(controller.getState().cuesPage.offset, 50);
+
+  // 3. openSearchResult: note -> navigates to notes + sets editingNoteId, closes modal
+  controller.setState((prev) => ({ ...prev, modals: { ...prev.modals, searchOpen: true } }));
+  await controller.openSearchResult({ type: 'note', courseId: 'c2', id: 'n-c2-1', tMs: 5000 });
+  assert.equal(controller.getState().tab, 'notes');
+  assert.equal(controller.getState().editingNoteId, 'n-c2-1');
+  assert.equal(controller.getState().modals.searchOpen, false);
+
+  // 4. openSearchResult: card -> switches back to c1 & opens cards tab
+  await controller.openSearchResult({ type: 'card', courseId: 'c1', id: 'card-1' });
+  assert.equal(controller.getState().activeCourseId, 'c1');
+  assert.equal(controller.getState().tab, 'cards');
+
+  // 5. openSearchResult: glossary (global hit with courseId: null) -> opens glossary tab without crashing
+  await controller.openSearchResult({ type: 'glossary', courseId: null });
+  assert.equal(controller.getState().tab, 'glossary');
+
+  // 6. exportAnkiTsv: calls app_manage_flashcards + attempts toggle-aux-pane with -32601 graceful fallback toast
+  const auxRequests = [];
+  const ctrl32601 = createController({
+    app: makeMockApp(async (req) => {
+      auxRequests.push(req);
+      const err = new Error('Method not found');
+      err.code = -32601;
+      throw err;
+    }),
+  });
+  await ctrl32601.init();
+  const exportRes = await ctrl32601.exportAnkiTsv();
+  assert.equal(exportRes.ok, true);
+  assert.equal(exportRes.cardCount, 3);
+  assert.ok(auxRequests.some((r) => r.method === 'com.google.antigravity/toggle-aux-pane' && r.params?.uri === 'file:///tmp/course-one-flashcards-2026-12-07.tsv'));
+  assert.ok(ctrl32601.getState().toasts.some((t) => /Anki|TSV/.test(t.title)));
+});
+
 // ---------------------------------------------------------------------------
-// 3. Built single-file UI artifact assertions (AF-01, AF-05)
+// 3. Built single-file UI artifact assertions (AF-01, AF-05, AF-06)
 // ---------------------------------------------------------------------------
+
+test('frontend pure modules (state, prompts, app-controller) have zero bare npm imports for CI', () => {
+  const pureFiles = ['state.mjs', 'prompts.mjs', 'app-controller.mjs'];
+  for (const name of pureFiles) {
+    const src = fs.readFileSync(path.join(FRONTEND_DIR, 'src', name), 'utf8');
+    const imports = [...src.matchAll(/^\s*import\b[\s\S]*?\bfrom\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+    for (const spec of imports) {
+      assert.ok(
+        spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('node:'),
+        `${name} must not have bare npm import "${spec}"`,
+      );
+    }
+  }
+});
 
 test('built single-file artifact plugins/agy/ui/study.html satisfies AF-01 and AF-05 invariants', () => {
   assert.ok(fs.existsSync(STUDY_HTML), `Expected built UI at ${STUDY_HTML}`);
@@ -772,7 +955,7 @@ test('built single-file artifact plugins/agy/ui/study.html satisfies AF-01 and A
   assert.match(html, /ArrowRight/);
   assert.match(html, /ArrowLeft/);
 
-  // v1.2 Deep Study UX Polish assertions
+  // v1.2 & v1.3 UX assertions
   assert.ok(stat.size < 500 * 1024, `study.html (${stat.size} B) must stay < 500 KiB`);
   assert.doesNotMatch(html, /\bwindow\.confirm\s*\(/, 'must never use window.confirm()');
   const decodedHtml = html.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
@@ -780,4 +963,248 @@ test('built single-file artifact plugins/agy/ui/study.html satisfies AF-01 and A
   assert.match(decodedHtml, /保存直播为课程/);
   assert.match(decodedHtml, /问 Agent 刚才讲了什么/);
   assert.match(decodedHtml, /确认删除/);
+  assert.match(decodedHtml, /search_study_library/);
+  assert.match(decodedHtml, /export_anki_tsv/);
+  assert.match(decodedHtml, /导出 Anki \(TSV\)/);
+  assert.match(decodedHtml, /跨库搜索/);
+});
+
+test('AF-06: built study.html boots cleanly in node:vm, renders #app, and sends ui/initialize via postMessage', async () => {
+  const html = fs.readFileSync(STUDY_HTML, 'utf8');
+  const match = html.match(/<script>([\s\S]*?)<\/script>/i);
+  assert.ok(match && match[1], 'study.html must contain an inline <script> bundle');
+  const bundleCode = match[1].replace(/<\\\/script/gi, '</script');
+
+  const createMockNode = (nodeType, tagName = '') => {
+    const node = {
+      nodeType,
+      tagName: tagName ? tagName.toUpperCase() : undefined,
+      id: '',
+      className: '',
+      value: '',
+      textContent: '',
+      checked: false,
+      disabled: false,
+      selected: false,
+      hidden: false,
+      isConnected: true,
+      style: {
+        setProperty() {},
+      },
+      dataset: {},
+      attributes: {},
+      children: [],
+      childNodes: [],
+      listeners: new Map(),
+      parentNode: null,
+      setAttribute(k, v) {
+        this.attributes[k] = String(v);
+        if (k === 'id') this.id = String(v);
+        if (k === 'class') this.className = String(v);
+      },
+      getAttribute(k) {
+        if (k === 'id') return this.id || null;
+        return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
+      },
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        this.listeners.get(type)?.delete(fn);
+      },
+      appendChild(child) {
+        if (child && typeof child === 'object') {
+          child.parentNode = this;
+          this.childNodes.push(child);
+          if (child.nodeType === 1) this.children.push(child);
+        }
+        return child;
+      },
+      replaceChildren(...nodes) {
+        this.childNodes = [];
+        this.children = [];
+        for (const n of nodes) this.appendChild(n);
+      },
+      contains(target) {
+        if (target === this) return true;
+        return this.childNodes.some((c) => typeof c.contains === 'function' && c.contains(target));
+      },
+      focus() {},
+      select() {},
+      getBoundingClientRect() {
+        return { width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600 };
+      },
+    };
+    return node;
+  };
+
+  const rootEl = createMockNode(1, 'div');
+  rootEl.id = 'app';
+  const docEl = createMockNode(1, 'html');
+  const bodyEl = createMockNode(1, 'body');
+  const headEl = createMockNode(1, 'head');
+  bodyEl.appendChild(rootEl);
+
+  const findById = (node, id) => {
+    if (!node) return null;
+    if (node.id === id) return node;
+    for (const child of node.childNodes || []) {
+      const hit = findById(child, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const docListeners = new Map();
+  const mockDocument = {
+    documentElement: docEl,
+    body: bodyEl,
+    head: headEl,
+    activeElement: null,
+    createElement(tag) {
+      return createMockNode(1, tag);
+    },
+    createTextNode(text) {
+      const txt = createMockNode(3);
+      txt.textContent = String(text);
+      return txt;
+    },
+    getElementById(id) {
+      return findById(docEl, id) || findById(bodyEl, id) || findById(headEl, id);
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+  };
+
+  const postedMessages = [];
+  const winListeners = new Map();
+  const activeTimers = new Set();
+
+  const mockWindow = {
+    document: mockDocument,
+    innerWidth: 1024,
+    innerHeight: 768,
+    location: { href: 'about:blank' },
+    parent: {
+      postMessage(msg, targetOrigin) {
+        postedMessages.push({ msg, targetOrigin });
+      },
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    requestAnimationFrame(cb) {
+      const id = setTimeout(() => cb(Date.now()), 0);
+      id.unref?.();
+      activeTimers.add(id);
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      clearTimeout(id);
+      activeTimers.delete(id);
+    },
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  };
+  mockWindow.window = mockWindow;
+  mockWindow.self = mockWindow;
+  mockWindow.globalThis = mockWindow;
+
+  const trackedSetTimeout = (fn, ms, ...args) => {
+    const id = setTimeout(fn, ms, ...args);
+    id.unref?.();
+    activeTimers.add(id);
+    return id;
+  };
+  const trackedClearTimeout = (id) => {
+    clearTimeout(id);
+    activeTimers.delete(id);
+  };
+  const trackedSetInterval = (fn, ms, ...args) => {
+    const id = setInterval(fn, ms, ...args);
+    id.unref?.();
+    activeTimers.add(id);
+    return id;
+  };
+  const trackedClearInterval = (id) => {
+    clearInterval(id);
+    activeTimers.delete(id);
+  };
+
+  const uncaughtErrors = [];
+  const context = vm.createContext({
+    ...mockWindow,
+    console: {
+      log() {},
+      info() {},
+      debug() {},
+      warn() {},
+      error(...args) {
+        uncaughtErrors.push(args.map(String).join(' '));
+      },
+    },
+    setTimeout: trackedSetTimeout,
+    clearTimeout: trackedClearTimeout,
+    setInterval: trackedSetInterval,
+    clearInterval: trackedClearInterval,
+    queueMicrotask,
+    Promise,
+    AbortController,
+    AbortSignal,
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    crypto,
+    Error,
+    TypeError,
+    RangeError,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    JSON,
+    Math,
+    Date,
+    RegExp,
+  });
+
+  try {
+    vm.runInContext(bundleCode, context, { filename: 'study.html#inline-script' });
+    // Flush microtasks so App.connect() -> PostMessageTransport.send(ui/initialize) fires
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.deepEqual(uncaughtErrors, [], `Unexpected console/uncaught errors during boot: ${uncaughtErrors.join('; ')}`);
+    assert.ok(rootEl.children.length > 0, '#app root element must receive rendered child nodes');
+    assert.ok(
+      postedMessages.some((entry) => entry.msg?.jsonrpc === '2.0' && entry.msg?.method === 'ui/initialize'),
+      `Expected window.parent.postMessage to receive JSON-RPC ui/initialize; got: ${JSON.stringify(postedMessages)}`,
+    );
+  } finally {
+    for (const id of activeTimers) {
+      clearTimeout(id);
+      clearInterval(id);
+    }
+  }
 });

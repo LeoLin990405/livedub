@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { makeToolResult, runStdioMcpServer, ToolError } from './mcp-stdio.mjs';
 import { assertSafeId, normalizeCourseProgress, PluginStore } from './store.mjs';
 import { importCourse } from './importer.mjs';
-import { exportMarkdown, exportObsidian } from './notes-export.mjs';
+import { exportAnkiTsv, exportMarkdown, exportObsidian } from './notes-export.mjs';
 import { pollLiveEvents, probeLiveStatus } from './engine-bridge.mjs';
 import {
   listDynamicResources,
@@ -468,14 +468,14 @@ const TOOLS = [
 
   {
     name: 'manage_flashcards',
-    description: 'Lists, aggregates due cards across courses, creates/updates, reviews (Leitner box 1..5), or deletes flashcards.',
+    description: 'Lists, aggregates due cards across courses, creates/updates, reviews (Leitner box 1..5), deletes, or exports flashcards (Anki TSV).',
     _meta: MODEL_APP_META,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['list', 'due', 'upsert', 'review', 'delete'] },
+        action: { type: 'string', enum: ['list', 'due', 'upsert', 'review', 'delete', 'export_anki_tsv'] },
         courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
         card: {
           type: 'object',
@@ -531,6 +531,11 @@ const TOOLS = [
 
       if (!args.courseId) {
         throw new ToolError('INVALID_INPUT', `${action} 操作必须提供 courseId`);
+      }
+
+      if (action === 'export_anki_tsv') {
+        const res = await exportAnkiTsv(store, args.courseId);
+        return makeToolResult(res);
       }
 
       const res = await store.manageFlashcards({
@@ -796,14 +801,14 @@ const TOOLS = [
 
   {
     name: 'app_manage_flashcards',
-    description: 'Lists, creates/updates, reviews (Leitner box 1..5), or deletes flashcards for a course.',
+    description: 'Lists, creates/updates, reviews (Leitner box 1..5), deletes, or exports flashcards (Anki TSV) for a course.',
     _meta: APP_ONLY_META,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['action', 'courseId'],
       properties: {
-        action: { type: 'string', enum: ['list', 'upsert', 'review', 'delete'] },
+        action: { type: 'string', enum: ['list', 'upsert', 'review', 'delete', 'export_anki_tsv'] },
         courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
         card: {
           type: 'object',
@@ -820,6 +825,13 @@ const TOOLS = [
       },
     },
     handler: async (args) => {
+      if (args.action === 'export_anki_tsv') {
+        if (!args.courseId) {
+          throw new ToolError('INVALID_INPUT', 'export_anki_tsv 操作必须提供 courseId');
+        }
+        const res = await exportAnkiTsv(store, args.courseId);
+        return makeToolResult(res);
+      }
       const res = await store.manageFlashcards(args);
       return makeToolResult(res);
     },

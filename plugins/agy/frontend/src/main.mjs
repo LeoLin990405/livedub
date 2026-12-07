@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { createController } from './app-controller.mjs';
 import { mountAppView } from './views.mjs';
 
-const toggleAuxPaneResultSchema = z.object({ isError: z.boolean().optional() }).passthrough();
+const toggleAuxPaneResultSchema = z.looseObject({ isError: z.boolean().optional() });
 const rootEl = document.getElementById('app');
 
 const app = new App({ name: 'LiveDub', version: '0.7.0' }, {});

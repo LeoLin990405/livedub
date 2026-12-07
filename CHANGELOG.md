@@ -7,6 +7,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](ht
 
 ### Added
 
+- **Antigravity (`agy`) 学习插件 & 引擎架构 v1.3**：
+  - **Anki UTF-8 TSV 闪卡导出**：`manage_flashcards` 与 `app_manage_flashcards` 新增 `action: "export_anki_tsv"`（生成含 `#separator:tab`/`#html:false`/`#columns:Front\tBack\tTags` 的纯文本 `.tsv` 并写入 `${PLUGIN_DATA}/exports/`）；前端闪卡页新增「导出 Anki (TSV)」按钮（支持 `toggle-aux-pane` 打开文件与 `-32601` 降级提示）；
+  - **全局跨库搜索弹窗**：新增顶栏 `🔍 搜索` 按钮与 `⌘/Ctrl+Shift+F` 快捷键，支持按 `all`/`cues`/`notes`/`cards`/`glossary` 范围调用 `search_study_library` 检索并一键切换课程与定位；
+  - **真实打包产物 `node:vm` 启动验收（`AF-06`）**：直接抽取 `plugins/agy/ui/study.html` 内联脚本在轻量模拟 DOM 中执行，验证零异常启动、`#app` 渲染与 JSON-RPC `ui/initialize` 握手；
+  - **macOS 追赶倍速 `rate` 对齐与笔记服务模块化**：macOS 端通过 `AVAudioUnitTimePitch` 对齐 `MSG.DUB` 追赶倍速 `rate`，`engine/notes/service.mjs` 抽离并模块化笔记服务层。
+
+### Security
+
+- **依赖漏洞清零（Dependabot High Alert #1）**：`plugins/agy/frontend/package.json` 升级 `zod` 至 `^4.6.7`（修复 `GHSA-mrhx-c7xc-m3w5`），`npm audit` 验证为 `0 vulnerabilities`，并通过 `build.mjs` 裁剪未使用的 `zod/v4` 非英文 locale 字典保持单文件构建产物 `< 500 KiB`。
+
+### Added (v1.2)
+
 - **Antigravity (`agy`) 学习插件 v1.2**（`plugins/agy/`，SDD 规范见 [docs/specs/agy-learning-plugin.md](docs/specs/agy-learning-plugin.md)）：
   - **零依赖 Stdio MCP Server v1.2**（`plugins/agy/backend/`）：16 个工具（8 个模型+UI 工具：`open_study_pane`、`import_course`、`get_lecture_context`、`manage_study_notes`、`manage_glossary`、`manage_flashcards`、`get_live_status`、`search_study_library`；8 个仅 UI 工具：`app_get_bootstrap`、`app_list_cues`、`app_save_note`、`app_delete_note`、`app_save_settings`、`app_manage_flashcards`、`app_poll_live`、`app_manage_course`），强制模型输出 `<= 64 KiB` 截断保护；
   - **直播转课程与跨库检索**：`import_course` 支持 `format: "live"` / `source: "live"` 直接将实时引擎事件流中的 `segment` + 终稿 `translation` + 最近 `visual-context` OCR 配对切章并保存为持久化课程；新增 `search_study_library` 支持跨课程或单课检索字幕、笔记、术语与闪卡；新增 `app_manage_course` 支持课程重命名、级联删除、章节摘要编辑与章节掌握进度持久化；

@@ -35,11 +35,13 @@
   macOS 悬浮窗无法静音系统音频，因此原声会与配音同时存在。
 - **四种采集入口。** Chrome 扩展处理标签页声音，本地工作台处理文件与课程页，macOS 悬浮窗处理系统音频，
   批处理负责离线成片。
-- **Antigravity（`agy`）学习插件。** 零依赖 Node ESM Stdio MCP 服务端（16 个工具、3 类 `livedub://`
-  Markdown 资源模板、4 个 MCP Prompts）、隔离构建的单文件 MCP App UI（`aux_pane` + `global`，
-  支持实时双语配对视图、章节掌握进度与快捷键），以及 4 套学习 Skill（`livedub-study`、
-  `livedub-code-along`、`livedub-recall-review`、`livedub-live-companion`），同时加固了引擎
-  Origin/SSRF/WS/缓冲边界并打通端到端追赶倍速 `rate` 播放。
+- **Antigravity（`agy`）学习插件。** 零依赖 Node ESM Stdio MCP 服务端（16 个工具含 Anki TSV 导出、
+  3 类 `livedub://` Markdown 资源模板、4 个 MCP Prompts）、隔离构建的单文件 MCP App UI
+  （`aux_pane` + `global`，支持 `⌘/Ctrl+Shift+F` 全局跨库搜索、Anki TSV 导出、实时双语配对视图、
+  章节掌握进度与快捷键，零 npm 漏洞），以及 4 套学习 Skill（`livedub-study`、`livedub-code-along`、
+  `livedub-recall-review`、`livedub-live-companion`），同时提供模块化 `engine/notes/service.mjs`、
+  引擎 Origin/SSRF/WS/缓冲边界加固，以及工作台、扩展与 macOS `AVAudioUnitTimePitch` 端到端追赶倍速
+  `rate` 对齐。
 - **学习笔记。** 笔记包含视频时间戳、双语句对、截图与代码块，可导出 Markdown 与课程大纲；三端 UI 和 CLI
   都能记录。
 - **图文笔记与章节。** 关键帧采样加本地 macOS Vision OCR（可选 VLM）生成图文笔记；章节模式按字幕停顿与
@@ -208,11 +210,13 @@ open apps/macos/build/livedub.app
   `4` 个结合课程上下文的 MCP Prompts（`feynman_explain`、`code_along_exercise`、`recall_quiz_3q`、
   `chapter_synthesis`）；全部状态原子持久化在 `${PLUGIN_DATA}`（不用 `localStorage`）。
 - **隔离单文件 MCP App 前端（`plugins/agy/frontend/` → `plugins/agy/ui/study.html`）。** 基于
-  `@modelcontextprotocol/ext-apps` 与 `esbuild` 独立打包（根 `package.json` 仍保持零依赖），零
-  `connectDomains`（UI↔后端全部走 `app.callServerTool()`），勾选字幕通过
-  `app.updateModelContext()` 同时附着字幕摘录与 `resource_link` 上下文标签，并支持直播双语配对卡片、
-  一键「保存直播为课程」与「问 Agent 刚才讲了什么」、章节掌握进度条与完成切换、课程内联重命名与两步确认删除、
-  笔记时间戳点击跳回字幕，以及键盘快捷键（闪卡页 `Space`/`Enter`/`1`/`2`/`3`、字幕页 `/` 或 `⌘/Ctrl+K` 聚焦搜索）。
+  `@modelcontextprotocol/ext-apps`、`zod` `^4.6.7`（0 npm 漏洞）与 `esbuild` 独立打包（根
+  `package.json` 仍保持零依赖），零 `connectDomains`（UI↔后端全部走 `app.callServerTool()`），
+  勾选字幕通过 `app.updateModelContext()` 同时附着字幕摘录与 `resource_link` 上下文标签，并支持
+  全局跨库搜索弹窗（`🔍 搜索` / `⌘/Ctrl+Shift+F`，按全部/字幕/笔记/闪卡/术语过滤并一键跳转）、
+  闪卡页「导出 Anki (TSV)」（含 `toggle-aux-pane` 回退提示）、直播双语配对卡片、一键「保存直播为课程」与
+  「问 Agent 刚才讲了什么」、章节掌握进度条与完成切换、课程内联重命名与两步确认删除、笔记时间戳点击跳回字幕，
+  以及键盘快捷键（闪卡页 `Space`/`Enter`/`1`/`2`/`3`、字幕页 `/` 或 `⌘/Ctrl+K` 聚焦搜索）。
 - **4 套渐进式学习 Skill（`plugins/agy/skills/`）。** `livedub-study`（课程导入、跨库检索、费曼精讲、笔记与
   Obsidian）、`livedub-code-along`（3 步工作区代码练习）、`livedub-recall-review`（Leitner
   间隔复习、`flashcards` 资源与 3 题检验）、`livedub-live-companion`（通过 `GET /api/live/events`
@@ -295,7 +299,8 @@ livedub 是面向教学视频的本地工具。它不提供账号体系、云存
 - **笔记同步与本地安全。** Obsidian 同步是单向导出；除非用户把 `data/notes/` 放进自己的同步盘，笔记只在本机。
   HTTP `/api/*` 与 `/health` 校验 `Origin` 白名单（非白名单返回 `403`），网页解析拦截 IPv4/IPv6
   SSRF 网段，`stream-cloud` 对 PCM 缓冲设滑动窗口上限，通过只读 `GET /api/live/events` 暴露实时事件环，
-  且配音调度会将追赶倍速 `rate` 透传到工作台与 Chrome 扩展 `playbackRate` 端到端生效。
+  `engine/notes/service.mjs` 模块化承载笔记 HTTP 服务逻辑，且配音调度会将追赶倍速 `rate` 透传到
+  工作台、Chrome 扩展 `playbackRate` 与 macOS `AVAudioUnitTimePitch` 端到端生效。
 
 路线图：
 

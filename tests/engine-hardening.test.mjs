@@ -11,6 +11,14 @@ import { collectPage } from '../engine/page/parse.mjs';
 import { createStreamCloudAsr } from '../engine/asr/stream-cloud.mjs';
 import { attachWebSocketServer } from '../engine/ws.mjs';
 import { createSession } from '../engine/pipeline.mjs';
+import {
+  buildVideoNotesMarkdown,
+  isSafeObsidianSubdir,
+  notesFileFor,
+  notesSlugForVideoId,
+  normalizeNoteCreate,
+  saveNotesStore,
+} from '../engine/notes/service.mjs';
 import { silencePcm } from './helpers.mjs';
 
 function makeTempDir(prefix = 'livedub-hardening-') {
@@ -691,5 +699,105 @@ test('EH-06: Session 透传并钳制 plan.rate，按有效时长推进 scheduled
     });
     const created = extSources.at(-1);
     assert.equal(created.playbackRate.value, expectedRate, `offscreen playbackRate for rate=${inputRate}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 8. EH-07: Notes & Obsidian Service Module Unit Tests (engine/notes/service.mjs)
+// ---------------------------------------------------------------------------
+
+test('EH-07: engine/notes/service.mjs 导出纯函数与 Markdown 生成器行为一致', () => {
+  // 1) notesSlugForVideoId: 保留安全可读前缀 + 10位 sha1 防碰撞，空串/纯符号回退 video-<hash>
+  const slugA = notesSlugForVideoId('youtube:abc/123?t=1');
+  const slugB = notesSlugForVideoId('youtube:abc_123?t=1');
+  assert.match(slugA, /^youtube-abc-123-t-1-[0-9a-f]{10}$/);
+  assert.notEqual(slugA, slugB);
+  assert.match(notesSlugForVideoId('///'), /^video-[0-9a-f]{10}$/);
+  assert.equal(notesSlugForVideoId('course-1'), notesSlugForVideoId('course-1'));
+
+  // 2) normalizeNoteCreate: 正常规范化、tag 去重、默认值与错误校验
+  const ok = normalizeNoteCreate({
+    video: { id: ' vid-1 ', title: ' Lecture 1 ', url: 'https://example.com/v/1', durationMs: 90500.4 },
+    tMs: 12345.6,
+    body: 'Key point',
+    quotes: [{ t0Ms: 12000, src: 'Hello', dst: '你好' }],
+    tags: [' ml ', 'ml', 'notes'],
+    imageUrl: '/api/notes/assets/img_1.png',
+  });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.value, {
+    video: { id: 'vid-1', title: 'Lecture 1', url: 'https://example.com/v/1', durationMs: 90500 },
+    tMs: 12346,
+    body: 'Key point',
+    quotes: [{ t0Ms: 12000, src: 'Hello', dst: '你好' }],
+    tags: ['ml', 'notes'],
+    imageUrl: '/api/notes/assets/img_1.png',
+    kind: 'note',
+    source: 'studio',
+  });
+
+  assert.equal(normalizeNoteCreate({ video: { id: 'v' }, extra: 1 }).error.code, 'unknown_field');
+  assert.equal(normalizeNoteCreate({ video: { id: '' } }).error.code, 'invalid_video');
+  assert.equal(normalizeNoteCreate({ video: { id: 'v' }, tMs: -1 }).error.code, 'invalid_tms');
+  assert.equal(normalizeNoteCreate({ video: { id: 'v' }, body: 'a'.repeat(201 * 1024) }).error.code, 'body_too_large');
+  assert.equal(normalizeNoteCreate({ video: { id: 'v' }, imageUrl: 'https://evil.test/x.png' }).error.code, 'invalid_image');
+  assert.equal(normalizeNoteCreate({ video: { id: 'v' }, kind: 'bogus' }).error.code, 'invalid_kind');
+  assert.equal(normalizeNoteCreate({ video: { id: 'v' }, source: 'bogus' }).error.code, 'invalid_source');
+
+  // 3) isSafeObsidianSubdir: 允许安全子目录，拒绝空串/点段/非法字符
+  assert.equal(isSafeObsidianSubdir('livedub-assets'), true);
+  assert.equal(isSafeObsidianSubdir('nested/assets_v2'), true);
+  assert.equal(isSafeObsidianSubdir('\\assets\\'), true);
+  for (const bad of ['', '.', '..', 'a/../b', 'a/./b', 'dir with space', 'bad*name']) {
+    assert.equal(isSafeObsidianSubdir(bad), false, `expected unsafe subdir: ${bad}`);
+  }
+
+  // 4) buildVideoNotesMarkdown: 按 tMs 升序输出 front matter、引用、标签、截图与 Obsidian 字段
+  const dataDir = makeTempDir('livedub-eh07-notes-');
+  try {
+    const state = { dataDir, notesStatsCache: null };
+    const video = { id: 'eh07-vid', title: 'Course Alpha', url: 'https://example.com/a', durationMs: 125000 };
+    const file = notesFileFor(state, video.id);
+    saveNotesStore(state, file, {
+      version: 1,
+      video,
+      notes: [
+        {
+          id: 'n_2',
+          video,
+          tMs: 65000,
+          body: 'Second note',
+          kind: 'visual',
+          source: 'studio',
+          tags: ['t2'],
+          imageUrl: '/api/notes/assets/frame_2.png',
+        },
+        {
+          id: 'n_1',
+          video,
+          tMs: 5000,
+          body: 'First note',
+          kind: 'note',
+          source: 'cli',
+          quotes: [{ src: 'Source line', dst: '译文行' }],
+        },
+      ],
+    });
+
+    const md = buildVideoNotesMarkdown(state, video.id, { forObsidian: true });
+    assert.match(md, /^---\ntitle: "Course Alpha"\nvideoId: "eh07-vid"/);
+    assert.match(md, /notes: 2\n/);
+    assert.match(md, /source: "livedub"\ntags: \[livedub, video-notes\]/);
+    const firstIdx = md.indexOf('## [00:00:05](?t=5000) · 笔记');
+    const secondIdx = md.indexOf('## [00:01:05](?t=65000) · 图文笔记');
+    assert.ok(firstIdx !== -1 && secondIdx !== -1 && firstIdx < secondIdx, 'notes should be sorted by tMs ascending');
+    assert.match(md, /> 原文：Source line\n> 译文：译文行/);
+    assert.match(md, /标签：t2\n!\[截图\]\(\/api\/notes\/assets\/frame_2\.png\)/);
+
+    const emptyMd = buildVideoNotesMarkdown(state, 'missing-video');
+    assert.match(emptyMd, /notes: 0\n/);
+    assert.match(emptyMd, /（还没有笔记）/);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

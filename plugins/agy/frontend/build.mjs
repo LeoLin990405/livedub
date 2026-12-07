@@ -8,6 +8,23 @@ const ENTRY_JS = path.join(HERE, 'src', 'main.mjs');
 const ENTRY_CSS = path.join(HERE, 'src', 'styles.css');
 const OUT_HTML = path.resolve(HERE, '..', 'ui', 'study.html');
 
+// zod v4 re-exports all 40+ locale dictionaries from classic/external.js (`export * as locales`),
+// which esbuild retains when `z` is imported as a namespace; stub unused non-en locales to stay < 500 KiB.
+const trimZodLocalesPlugin = {
+  name: 'trim-zod-locales',
+  setup(build) {
+    build.onResolve({ filter: /^\.\/[a-zA-Z-]+\.js$/ }, (args) => {
+      if (args.importer.replace(/\\/g, '/').endsWith('/zod/v4/locales/index.js') && args.path !== './en.js') {
+        return { path: args.path, namespace: 'empty-zod-locale' };
+      }
+    });
+    build.onLoad({ filter: /.*/, namespace: 'empty-zod-locale' }, () => ({
+      contents: 'export default () => ({});',
+      loader: 'js',
+    }));
+  },
+};
+
 const jsResult = await esbuild.build({
   entryPoints: [ENTRY_JS],
   bundle: true,
@@ -16,6 +33,7 @@ const jsResult = await esbuild.build({
   target: ['es2022'],
   minify: true,
   write: false,
+  plugins: [trimZodLocalesPlugin],
 });
 
 const cssResult = await esbuild.build({

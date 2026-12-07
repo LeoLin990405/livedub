@@ -77,6 +77,7 @@ enum SelfTest {
         checkVision()
         checkVisualContext()
         checkDesign()
+        checkDubPlayer()
         checkEngineLaunch()
         checkSimulationData()
 
@@ -266,8 +267,30 @@ enum SelfTest {
         if case let .dub(finalChunk) =
             EngineEventParser.parse(["type": "dub", "id": "seg_1", "final": true, "pcm": "", "sampleRate": 24_000]) {
             check("dub(final 空 pcm) 解析为空采样", finalChunk.final && finalChunk.samples.isEmpty)
+            check("dub 省略 rate 默认 1.0", finalChunk.rate == 1.0, detail: "got \(finalChunk.rate)")
         } else {
             check("dub(final 空 pcm) 解析为空采样", false)
+            check("dub 省略 rate 默认 1.0", false)
+        }
+
+        if case let .dub(rateChunk) =
+            EngineEventParser.parse(text: "{\"type\":\"dub\",\"id\":\"seg_r1\",\"seq\":1,\"startMs\":100,\"sampleRate\":24000,\"pcm\":\"\",\"durationMs\":10,\"rate\":1.2}") {
+            check("dub JSON 解析 rate=1.2", abs(rateChunk.rate - 1.2) < 0.0001, detail: "got \(rateChunk.rate)")
+        } else {
+            check("dub JSON 解析 rate=1.2", false)
+        }
+
+        if case let .dub(highRate) =
+            EngineEventParser.parse(["type": "dub", "id": "seg_r2", "rate": 5.0]),
+           case let .dub(negRate) =
+            EngineEventParser.parse(["type": "dub", "id": "seg_r3", "rate": -1.0]),
+           case let .dub(zeroRate) =
+            EngineEventParser.parse(["type": "dub", "id": "seg_r4", "rate": 0]) {
+            check("dub rate 越界钳制（5.0->2.0 / -1.0->1.0 / 0->1.0）",
+                  highRate.rate == 2.0 && negRate.rate == 1.0 && zeroRate.rate == 1.0,
+                  detail: "got \(highRate.rate), \(negRate.rate), \(zeroRate.rate)")
+        } else {
+            check("dub rate 越界钳制（5.0->2.0 / -1.0->1.0 / 0->1.0）", false)
         }
 
         if case let .metrics(_, e2eLagMs, e2eFromStartMs, asrFinalMs, _, _) =
@@ -1250,6 +1273,67 @@ enum SelfTest {
                   && OverlayTheme.animationDuration(0.18, reduceMotion: false) == 0.18
                   && OverlayTheme.accentBreathingAlpha(reduceMotion: true) == nil
                   && !OverlayTheme.shouldAnimate(reduceMotion: true))
+    }
+
+    // MARK: 配音倍速追赶（v1.3 plan.rate）
+
+    private static func checkDubPlayer() {
+        let fallbackOK = DubPlayer.clampRate(nil) == 1.0
+            && DubPlayer.clampRate(.nan) == 1.0
+            && DubPlayer.clampRate(.infinity) == 1.0
+            && DubPlayer.clampRate(-.infinity) == 1.0
+            && DubPlayer.clampRate(0) == 1.0
+            && DubPlayer.clampRate(-1.0) == 1.0
+        check("DubPlayer.clampRate 无效/非正数回退 1.0", fallbackOK)
+
+        let boundsOK = DubPlayer.clampRate(0.25) == 0.5
+            && DubPlayer.clampRate(0.5) == 0.5
+            && DubPlayer.clampRate(1.25) == 1.25
+            && DubPlayer.clampRate(2.0) == 2.0
+            && DubPlayer.clampRate(5.0) == 2.0
+        check("DubPlayer.clampRate 范围钳制 [0.5, 2.0]", boundsOK)
+
+        let defaultChunk = DubChunk(
+            id: "d1",
+            seq: 0,
+            startMs: 0,
+            sampleRate: 24_000,
+            samples: [],
+            durationMs: 10,
+            final: false,
+            voiceId: "v"
+        )
+        let acceleratedChunk = DubChunk(
+            id: "d2",
+            seq: 1,
+            startMs: 0,
+            sampleRate: 24_000,
+            samples: [Int16](repeating: 0, count: 240),
+            durationMs: 10,
+            final: true,
+            voiceId: "v",
+            rate: 1.25
+        )
+        check("DubChunk 默认 rate == 1.0 且支持显式 rate=1.25",
+              defaultChunk.rate == 1.0 && acceleratedChunk.rate == 1.25)
+
+        let player = DubPlayer()
+        check("DubPlayer 初始 currentPlaybackRate == 1.0",
+              abs(player.currentPlaybackRate - 1.0) < 0.0001,
+              detail: "got \(player.currentPlaybackRate)")
+
+        player.setEnabled(true)
+        player.enqueue(acceleratedChunk)
+        if player.lastError == nil {
+            check("DubPlayer enqueue(rate=1.25) 更新 currentPlaybackRate",
+                  abs(player.currentPlaybackRate - 1.25) < 0.001,
+                  detail: "got \(player.currentPlaybackRate)")
+        } else {
+            check("DubPlayer 无音频输出设备时安全降级",
+                  abs(player.currentPlaybackRate - 1.0) < 0.0001,
+                  detail: "got \(player.currentPlaybackRate)")
+        }
+        player.stop()
     }
 
     // MARK: 打开 App 时拉起本机引擎

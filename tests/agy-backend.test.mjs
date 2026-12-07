@@ -1402,3 +1402,150 @@ test('AB-17: livedub://course/<id>/flashcards renders Leitner deck Markdown and 
   const missingRead = await client.request('resources/read', { uri: 'livedub://course/missing-course/flashcards' });
   assert.equal(missingRead.error?.code, -32602);
 });
+
+// ---------------------------------------------------------------------------
+// AB-18: Anki TSV flashcard export via manage_flashcards & app_manage_flashcards
+// ---------------------------------------------------------------------------
+test('AB-18: export_anki_tsv via manage_flashcards and app_manage_flashcards writes valid Anki UTF-8 TSV', async (t) => {
+  const dataDir = makeTempDir('livedub-ab18-');
+  const client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  const imp = await client.callTool('import_course', {
+    source: 'anki-course.txt',
+    title: 'Anki Export: Linear/Algebra?',
+    format: 'text',
+    content: 'Eigenvalues and eigenvectors.',
+  });
+  const courseId = imp.structuredContent.courseId;
+
+  const emptyCourseImp = await client.callTool('import_course', {
+    source: 'anki-empty.txt',
+    title: 'Empty Anki Deck',
+    format: 'text',
+    content: 'No cards here.',
+  });
+  const emptyCourseId = emptyCourseImp.structuredContent.courseId;
+
+  const c1 = await client.callTool('manage_flashcards', {
+    action: 'upsert',
+    courseId,
+    card: {
+      front: '  What is\tAx = λx?\r\nExplain briefly.  ',
+      back: '  Eigenvalue\tequation:\nLine 2\r\nLine 3\t(λ scalar)  ',
+      tMs: 1000,
+    },
+  });
+  assert.equal(c1.structuredContent.created, true);
+
+  await client.callTool('manage_flashcards', {
+    action: 'review',
+    courseId,
+    cardId: c1.structuredContent.card.id,
+    rating: 'good',
+  });
+
+  await client.callTool('app_manage_flashcards', {
+    action: 'upsert',
+    courseId,
+    card: {
+      front: 'Trace of a matrix?',
+      back: 'Sum of diagonal entries\nand sum of eigenvalues.',
+      tMs: 2000,
+    },
+  });
+
+  // 1. Model+app tool: manage_flashcards({ action: 'export_anki_tsv', courseId })
+  const modelExp = await client.callTool('manage_flashcards', {
+    action: 'export_anki_tsv',
+    courseId,
+  });
+  assert.notEqual(modelExp.isError, true);
+  assert.equal(modelExp.structuredContent.ok, true);
+  assert.equal(modelExp.structuredContent.action, 'export_anki_tsv');
+  assert.equal(modelExp.structuredContent.courseId, courseId);
+  assert.equal(modelExp.structuredContent.cardCount, 2);
+  assert.ok(modelExp.structuredContent.uri.startsWith('file://'));
+  assert.equal(fileURLToPath(modelExp.structuredContent.uri), modelExp.structuredContent.path);
+  assert.ok(modelExp.structuredContent.path.endsWith(`-flashcards-${localDateString()}.tsv`));
+  assert.ok(fs.existsSync(modelExp.structuredContent.path));
+
+  const diskTsv = fs.readFileSync(modelExp.structuredContent.path, 'utf8');
+  assert.equal(modelExp.structuredContent.bytes, Buffer.byteLength(diskTsv, 'utf8'));
+  assert.ok(Buffer.byteLength(modelExp.structuredContent.preview, 'utf8') <= 16_384);
+  assert.ok(Buffer.byteLength(JSON.stringify(modelExp), 'utf8') <= 65_536);
+
+  const expectedHeader = '#separator:tab\n#html:false\n#columns:Front\tBack\tTags\n';
+  assert.ok(diskTsv.startsWith(expectedHeader), `missing Anki header directives in:\n${diskTsv}`);
+
+  const dataRows = diskTsv
+    .slice(expectedHeader.length)
+    .trimEnd()
+    .split('\n')
+    .filter(Boolean);
+  assert.equal(dataRows.length, 2);
+  for (const row of dataRows) {
+    const cols = row.split('\t');
+    assert.equal(cols.length, 3, `row must have exact 3 tab-separated columns: ${JSON.stringify(row)}`);
+    assert.match(cols[2], /^livedub [A-Za-z0-9._-]+ box-[1-5]$/);
+  }
+  const escapedRow = dataRows.find((r) => r.includes('Ax = λx?'));
+  assert.ok(escapedRow, 'must contain card 1');
+  const [escapedFront, escapedBack, escapedTags] = escapedRow.split('\t');
+  assert.equal(escapedFront, 'What is Ax = λx? ; Explain briefly.');
+  assert.equal(escapedBack, 'Eigenvalue equation: ; Line 2 ; Line 3 (λ scalar)');
+  assert.ok(escapedTags.endsWith('box-2'));
+
+  // 2. App-only tool: app_manage_flashcards({ action: 'export_anki_tsv', courseId })
+  const appExp = await client.callTool('app_manage_flashcards', {
+    action: 'export_anki_tsv',
+    courseId,
+  });
+  assert.notEqual(appExp.isError, true);
+  assert.equal(appExp.structuredContent.ok, true);
+  assert.equal(appExp.structuredContent.action, 'export_anki_tsv');
+  assert.equal(appExp.structuredContent.cardCount, 2);
+  assert.equal(fs.readFileSync(appExp.structuredContent.path, 'utf8'), diskTsv);
+
+  // 3. Empty deck -> cardCount: 0, header-only TSV
+  const emptyExp = await client.callTool('manage_flashcards', {
+    action: 'export_anki_tsv',
+    courseId: emptyCourseId,
+  });
+  assert.notEqual(emptyExp.isError, true);
+  assert.equal(emptyExp.structuredContent.cardCount, 0);
+  assert.equal(fs.readFileSync(emptyExp.structuredContent.path, 'utf8'), expectedHeader);
+
+  // 4. Missing course -> COURSE_NOT_FOUND for both tools
+  const missingModel = await client.callTool('manage_flashcards', {
+    action: 'export_anki_tsv',
+    courseId: 'does-not-exist',
+  });
+  assert.equal(missingModel.isError, true);
+  assert.equal(missingModel.structuredContent.error.code, 'COURSE_NOT_FOUND');
+
+  const missingApp = await client.callTool('app_manage_flashcards', {
+    action: 'export_anki_tsv',
+    courseId: 'does-not-exist',
+  });
+  assert.equal(missingApp.isError, true);
+  assert.equal(missingApp.structuredContent.error.code, 'COURSE_NOT_FOUND');
+
+  // 5. Large deck (> 16 KiB) enforces preview <= 16 KiB and CallToolResult <= 64 KiB
+  for (let i = 0; i < 20; i += 1) {
+    await client.callTool('app_manage_flashcards', {
+      action: 'upsert',
+      courseId,
+      card: { front: `Large Card ${i}`, back: `概念解释 ${i}：` + '测'.repeat(600) },
+    });
+  }
+  const bigExp = await client.callTool('manage_flashcards', {
+    action: 'export_anki_tsv',
+    courseId,
+  });
+  assert.notEqual(bigExp.isError, true);
+  assert.equal(bigExp.structuredContent.cardCount, 22);
+  assert.ok(bigExp.structuredContent.bytes > 16_384);
+  assert.ok(Buffer.byteLength(bigExp.structuredContent.preview, 'utf8') <= 16_384);
+  assert.ok(Buffer.byteLength(JSON.stringify(bigExp), 'utf8') <= 65_536);
+});

@@ -43,4 +43,5 @@ description: >-
 
 1. 对本次复习或 3 题测验中的错题、卡壳点，调用 `manage_study_notes({ action: "create", courseId, note: { tMs, title, body, tags: ["recall-review", "weak-spot"], kind: "quiz" } })` 存为测验复盘笔记。
 2. 对高频易忘点，调用 `manage_flashcards({ action: "upsert", courseId, card: { front, back, tMs } })` 补充新闪卡。
-3. 若用户在错题中发现某概念需要用代码跑通加深理解，可建议转入 `livedub-code-along`。
+3. 若用户需要把卡组导入 Anki 客户端离线复习，调用 `manage_flashcards({ action: "export_anki_tsv", courseId })` 导出兼容 Anki 的 UTF-8 TSV 文件（含 `#separator:tab` / `#html:false` / `#columns:Front\tBack\tTags` 头指令与 `livedub <courseSlug> box-<box>` 标签），并返回 `path` 与 `uri`。
+4. 若用户在错题中发现某概念需要用代码跑通加深理解，可建议转入 `livedub-code-along`。

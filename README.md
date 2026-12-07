@@ -42,10 +42,13 @@ Streaming ASR · incremental translation · cloned-voice dubbing · bilingual su
 - **Four capture surfaces.** A Chrome extension for tab audio, a local studio for files and course
   pages, a macOS overlay for system audio, and a batch runner for offline output.
 - **Antigravity (`agy`) learning plugin.** A zero-dependency Node ESM Stdio MCP server (`16` tools,
-  `3` `livedub://` Markdown resource templates, `4` MCP prompts), an isolated single-file MCP App UI
-  (`aux_pane` + `global` with paired live transcript, chapter mastery progress, and keyboard shortcuts),
-  and `4` study skills (`livedub-study`, `livedub-code-along`, `livedub-recall-review`,
-  `livedub-live-companion`), plus engine Origin/SSRF/buffer hardening and dub catch-up `rate` acceleration.
+  `3` `livedub://` Markdown resource templates, `4` MCP prompts, including Anki UTF-8 TSV export),
+  an isolated single-file MCP App UI (`aux_pane` + `global` with Global Library Search
+  `⌘/Ctrl+Shift+F`, Anki TSV export button, paired live transcript, chapter mastery progress, and
+  keyboard shortcuts; zero npm vulnerabilities), and `4` study skills (`livedub-study`,
+  `livedub-code-along`, `livedub-recall-review`, `livedub-live-companion`), plus modular
+  `engine/notes/service.mjs`, engine Origin/SSRF/buffer hardening, and end-to-end catch-up `rate`
+  parity across Studio, Chrome extension, and macOS `AVAudioUnitTimePitch`.
 - **Study notes.** Notes carry video timestamps, bilingual quotes, screenshots and code blocks, and
   export to Markdown with a course outline. All three UIs and a CLI can create them.
 - **Visual notes and chapters.** Keyframe sampling plus local macOS Vision OCR (optional VLM)
@@ -227,13 +230,15 @@ A separated frontend/backend study companion inside Antigravity (full SDD specif
   lecture-grounded MCP prompts (`feynman_explain`, `code_along_exercise`, `recall_quiz_3q`,
   `chapter_synthesis`), persisting all state atomically in `${PLUGIN_DATA}` (zero `localStorage`).
 - **Isolated single-file MCP App UI (`plugins/agy/frontend/` → `plugins/agy/ui/study.html`).**
-  Built with `@modelcontextprotocol/ext-apps` and `esbuild` inside `plugins/agy/frontend/` (root
-  `package.json` keeps zero dependencies), runs with zero `connectDomains` (all UI↔backend calls
-  use `app.callServerTool()`), attaches cue excerpts and `resource_link` context pills via
-  `app.updateModelContext()`, and includes paired live transcript cards, one-click save-live-as-course
-  & live Agent summary, chapter mastery progress bar/toggles, inline course rename & two-step delete,
-  clickable note timestamp jump-to-cue, and keyboard shortcuts (`Space`/`Enter`/`1`/`2`/`3` on flashcards,
-  `/` or `⌘/Ctrl+K` for cue search).
+  Built with `@modelcontextprotocol/ext-apps`, `zod` `^4.6.7` (0 npm vulnerabilities), and `esbuild`
+  inside `plugins/agy/frontend/` (root `package.json` keeps zero dependencies), runs with zero
+  `connectDomains` (all UI↔backend calls use `app.callServerTool()`), attaches cue excerpts and
+  `resource_link` context pills via `app.updateModelContext()`, and includes Global Library Search
+  (`🔍 搜索` / `⌘/Ctrl+Shift+F` across cues/notes/cards/glossary), Cards tab Anki TSV export
+  (`导出 Anki (TSV)` with `toggle-aux-pane` fallback), paired live transcript cards, one-click
+  save-live-as-course & live Agent summary, chapter mastery progress bar/toggles, inline course rename
+  & two-step delete, clickable note timestamp jump-to-cue, and keyboard shortcuts
+  (`Space`/`Enter`/`1`/`2`/`3` on flashcards, `/` or `⌘/Ctrl+K` for cue search).
 - **Four progressive-disclosure skills (`plugins/agy/skills/`).** `livedub-study` (import, library
   search, Feynman explanations, notes/Obsidian), `livedub-code-along` (3-step workspace exercise),
   `livedub-recall-review` (Leitner spaced repetition, `flashcards` resource + 3-question check), and
@@ -321,8 +326,9 @@ handling, and it does not claim production-scale multi-user behavior.
   machine unless the user puts `data/notes/` into their own sync folder. HTTP `/api/*` and `/health`
   enforce an `Origin` allowlist (`403` on disallowed origins), page parsing blocks IPv4/IPv6 SSRF
   ranges, `stream-cloud` bounds its PCM buffer window, `GET /api/live/events` exposes a
-  read-only event ring for live companions, and dub scheduling propagates catch-up `rate`
-  acceleration (`MSG.DUB` → `playbackRate`) end to end.
+  read-only event ring for live companions, `engine/notes/service.mjs` modularizes notes HTTP routes,
+  and dub scheduling propagates catch-up `rate` acceleration (`MSG.DUB` → `playbackRate` in
+  browser/studio and `AVAudioUnitTimePitch` on macOS) end to end.
 
 Roadmap:
 

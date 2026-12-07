@@ -68,6 +68,15 @@ export function createInitialState() {
     modals: {
       importOpen: false,
       settingsOpen: false,
+      searchOpen: false,
+    },
+    librarySearch: {
+      query: '',
+      scope: 'all',
+      loading: false,
+      totalHits: 0,
+      results: [],
+      error: null,
     },
     toasts: [],
   };

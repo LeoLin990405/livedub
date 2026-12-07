@@ -342,6 +342,34 @@ export function createController({
     }
   }
 
+  async function openExportedFileInAuxPane(exportedPath, uri, label) {
+    if (uri && typeof app.request === 'function') {
+      try {
+        const res = await app.request(
+          {
+            method: 'com.google.antigravity/toggle-aux-pane',
+            params: { tabType: 'fileView', uri },
+          },
+          toggleAuxPaneResultSchema,
+        );
+        if (res?.isError) {
+          notify({
+            title: `已导出 ${label} 到 ${exportedPath}`,
+            detail: '当前视图不支持侧栏打开文件',
+            tone: 'info',
+          });
+        } else {
+          notify({ title: `已导出并打开 ${label}`, detail: exportedPath, tone: 'ok' });
+        }
+      } catch {
+        // Gracefully catch -32601 or unsupported host extension
+        notify({ title: `已导出 ${label}：${exportedPath}`, tone: 'ok' });
+      }
+    } else {
+      notify({ title: `已导出 ${label}：${exportedPath}`, tone: 'ok' });
+    }
+  }
+
   async function exportAndOpenMarkdown() {
     const courseId = state.activeCourseId;
     if (!courseId) {
@@ -355,34 +383,31 @@ export function createController({
       });
       const exportedPath = sc.path || '';
       const uri = sc.uri || (exportedPath ? `file://${exportedPath}` : '');
-      if (uri && typeof app.request === 'function') {
-        try {
-          const res = await app.request(
-            {
-              method: 'com.google.antigravity/toggle-aux-pane',
-              params: { tabType: 'fileView', uri },
-            },
-            toggleAuxPaneResultSchema,
-          );
-          if (res?.isError) {
-            notify({
-              title: `已导出到 ${exportedPath}`,
-              detail: '当前视图不支持侧栏打开文件',
-              tone: 'info',
-            });
-          } else {
-            notify({ title: `已导出并打开 Markdown`, detail: exportedPath, tone: 'ok' });
-          }
-        } catch {
-          // Gracefully catch -32601 or unsupported host extension
-          notify({ title: `已导出 Markdown：${exportedPath}`, tone: 'ok' });
-        }
-      } else {
-        notify({ title: `已导出 Markdown：${exportedPath}`, tone: 'ok' });
-      }
+      await openExportedFileInAuxPane(exportedPath, uri, 'Markdown');
       return { ok: true, ...sc };
     } catch (err) {
       notify({ title: '导出 Markdown 失败', detail: err.message, tone: 'err' });
+      return { ok: false };
+    }
+  }
+
+  async function exportAnkiTsv() {
+    const courseId = state.activeCourseId;
+    if (!courseId) {
+      notify({ title: '请先选择课程', tone: 'warn' });
+      return { ok: false };
+    }
+    try {
+      const sc = await callTool('app_manage_flashcards', {
+        action: 'export_anki_tsv',
+        courseId,
+      });
+      const exportedPath = sc.path || '';
+      const uri = sc.uri || (exportedPath ? `file://${exportedPath}` : '');
+      await openExportedFileInAuxPane(exportedPath, uri, 'Anki TSV');
+      return { ok: true, ...sc };
+    } catch (err) {
+      notify({ title: '导出 Anki TSV 失败', detail: err.message, tone: 'err' });
       return { ok: false };
     }
   }
@@ -760,6 +785,96 @@ export function createController({
     }
   }
 
+  async function searchLibrary(query, scope = state.librarySearch?.scope || 'all') {
+    const VALID_SCOPES = new Set(['all', 'cues', 'notes', 'cards', 'glossary']);
+    const normalizedScope = VALID_SCOPES.has(scope) ? scope : 'all';
+    const trimmed = String(query || '').trim();
+    if (!trimmed) {
+      setState((prev) => ({
+        ...prev,
+        librarySearch: {
+          query: '',
+          scope: normalizedScope,
+          loading: false,
+          totalHits: 0,
+          results: [],
+          error: null,
+        },
+      }));
+      return { ok: true, query: '', scope: normalizedScope, totalHits: 0, results: [] };
+    }
+    setState((prev) => ({
+      ...prev,
+      librarySearch: {
+        ...prev.librarySearch,
+        query: trimmed,
+        scope: normalizedScope,
+        loading: true,
+        error: null,
+      },
+    }));
+    try {
+      const sc = await callTool('search_study_library', {
+        query: trimmed,
+        scope: normalizedScope,
+        limit: 30,
+      });
+      const results = Array.isArray(sc.results) ? sc.results : [];
+      const totalHits = Number.isFinite(sc.totalHits) ? sc.totalHits : results.length;
+      setState((prev) => ({
+        ...prev,
+        librarySearch: {
+          query: trimmed,
+          scope: normalizedScope,
+          loading: false,
+          totalHits,
+          results,
+          error: null,
+        },
+      }));
+      return sc;
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        librarySearch: {
+          ...prev.librarySearch,
+          query: trimmed,
+          scope: normalizedScope,
+          loading: false,
+          error: err.message || '跨库搜索失败',
+        },
+      }));
+      notify({ title: '跨库搜索失败', detail: err.message, tone: 'err' });
+      return null;
+    }
+  }
+
+  async function openSearchResult(hit) {
+    if (!hit || typeof hit !== 'object') return false;
+    setState((prev) => ({
+      ...prev,
+      modals: { ...prev.modals, searchOpen: false },
+    }));
+    if (hit.courseId && hit.courseId !== state.activeCourseId) {
+      await selectCourse(hit.courseId);
+    }
+    if (hit.type === 'cue') {
+      await jumpToCueTimestamp(hit.tMs ?? 0);
+    } else if (hit.type === 'note') {
+      setState((prev) => ({
+        ...setTabState(prev, 'notes'),
+        editingNoteId: hit.id || null,
+      }));
+    } else if (hit.type === 'card') {
+      setTab('cards');
+    } else if (hit.type === 'glossary') {
+      setTab('glossary');
+    } else {
+      setTab('cues');
+    }
+    return true;
+  }
+
   return {
     getState: () => state,
     setState,
@@ -778,6 +893,7 @@ export function createController({
     saveNote,
     deleteNote,
     exportAndOpenMarkdown,
+    exportAnkiTsv,
     exportObsidian,
     upsertGlossary,
     removeGlossary,
@@ -795,5 +911,7 @@ export function createController({
     setLivePolling,
     jumpToChapter,
     jumpToCueTimestamp,
+    searchLibrary,
+    openSearchResult,
   };
 }

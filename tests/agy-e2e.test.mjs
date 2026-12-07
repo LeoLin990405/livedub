@@ -548,6 +548,50 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     assert.equal(modelReview.structuredContent.card.box, 2);
     assert.equal(modelReview.structuredContent.card.lastResult, 'good');
 
+    // 9b-2. export_anki_tsv via both manage_flashcards (model+app) and app_manage_flashcards (app-only)
+    const expectedTsvHeader = '#separator:tab\n#html:false\n#columns:Front\tBack\tTags\n';
+    const modelTsvExport = await client.callTool('manage_flashcards', {
+      action: 'export_anki_tsv',
+      courseId: srtCourseId,
+    });
+    assert.equal(modelTsvExport.isError, undefined);
+    assert.equal(modelTsvExport.structuredContent.ok, true);
+    assert.equal(modelTsvExport.structuredContent.action, 'export_anki_tsv');
+    assert.equal(modelTsvExport.structuredContent.courseId, srtCourseId);
+    assert.equal(modelTsvExport.structuredContent.cardCount, 2);
+    assert.match(modelTsvExport.structuredContent.uri, /^file:\/\//);
+    assert.equal(fileURLToPath(modelTsvExport.structuredContent.uri), modelTsvExport.structuredContent.path);
+    assert.ok(modelTsvExport.structuredContent.path.startsWith(path.join(dataDir, 'exports') + path.sep));
+    assert.ok(modelTsvExport.structuredContent.path.endsWith('.tsv'));
+    assert.ok(fs.existsSync(modelTsvExport.structuredContent.path), 'exported TSV file must exist on disk');
+
+    const tsvDisk = fs.readFileSync(modelTsvExport.structuredContent.path, 'utf8');
+    assert.equal(modelTsvExport.structuredContent.bytes, Buffer.byteLength(tsvDisk, 'utf8'));
+    assert.ok(tsvDisk.startsWith(expectedTsvHeader), `missing Anki TSV header directives:\n${tsvDisk}`);
+    const tsvRows = tsvDisk.slice(expectedTsvHeader.length).trimEnd().split('\n').filter(Boolean);
+    assert.equal(tsvRows.length, 2);
+    for (const row of tsvRows) {
+      const cols = row.split('\t');
+      assert.equal(cols.length, 3, `TSV row must have exact 3 tab-separated columns: ${JSON.stringify(row)}`);
+      assert.match(cols[2], /^livedub [A-Za-z0-9._-]+ box-[1-5]$/);
+    }
+    assert.ok(tsvRows.some((r) => r.includes('为什么梯度下降要沿负梯度方向走？') && r.endsWith('box-1')));
+    assert.ok(tsvRows.some((r) => r.includes('学习率过大有什么后果？') && r.endsWith('box-2')));
+
+    const appTsvExport = await client.callTool('app_manage_flashcards', {
+      action: 'export_anki_tsv',
+      courseId: srtCourseId,
+    });
+    assert.equal(appTsvExport.isError, undefined);
+    assert.equal(appTsvExport.structuredContent.ok, true);
+    assert.equal(appTsvExport.structuredContent.action, 'export_anki_tsv');
+    assert.equal(appTsvExport.structuredContent.courseId, srtCourseId);
+    assert.equal(appTsvExport.structuredContent.cardCount, 2);
+    assert.match(appTsvExport.structuredContent.uri, /^file:\/\//);
+    assert.equal(fileURLToPath(appTsvExport.structuredContent.uri), appTsvExport.structuredContent.path);
+    assert.ok(fs.existsSync(appTsvExport.structuredContent.path), 'app exported TSV file must exist on disk');
+    assert.equal(fs.readFileSync(appTsvExport.structuredContent.path, 'utf8'), tsvDisk);
+
     // 9c. Dynamic resources/list, resources/read, and prompts/get grounded in imported course
     const dynResourcesRes = await client.request('resources/list');
     const dynUris = (dynResourcesRes.result?.resources ?? []).map((r) => r.uri);

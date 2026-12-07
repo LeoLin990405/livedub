@@ -1349,3 +1349,56 @@ Extends `import_course` (`plugins/agy/backend/importer.mjs` & `server.mjs`):
 | AB-15 | `search_study_library` missing | Searches across courses & scopes (`all`, `cues`, `notes`, `glossary`, `cards`), validates `COURSE_NOT_FOUND`, and enforces `<= 65,536` bytes `CallToolResult` cap. |
 | AB-16 | `app_manage_course` missing | Supports `rename`, `update_chapter`, `set_progress` (persisted across reload and reflected in `listCoursesSummary`/`app_get_bootstrap`), and cascading `delete`. |
 | AB-17 | `livedub://course/<id>/flashcards` resource missing | `resources/list` & `resources/read` serve Leitner flashcard deck Markdown and return `-32602` on missing course. |
+
+---
+
+## 8. v1.3 Optimization Addendum
+
+This addendum extends §1–§7 with Anki-compatible UTF-8 TSV flashcard export across both model-visible and app-only flashcard tools, keeping all §1–§7 invariants intact (zero root runtime dependencies, zero external npm imports in `plugins/agy/backend/*.mjs`, `<= 64 KiB` model-visible `CallToolResult` cap, atomic `${PLUGIN_DATA}` persistence, and `visibility` separation).
+
+### 8.1 Anki TSV Flashcard Export (`export_anki_tsv`)
+
+Adds `action: "export_anki_tsv"` to BOTH **`manage_flashcards`** (`_meta.ui.visibility: ["model", "app"]`, `<= 64 KiB` `CallToolResult` cap) and **`app_manage_flashcards`** (`_meta.ui.visibility: ["app"]`):
+
+- **Schema Additions**:
+  - `manage_flashcards.inputSchema.properties.action.enum`: `["list", "due", "upsert", "review", "delete", "export_anki_tsv"]`
+  - `app_manage_flashcards.inputSchema.properties.action.enum`: `["list", "upsert", "review", "delete", "export_anki_tsv"]`
+- **Validation**:
+  - Requires `courseId` (`INVALID_INPUT` if omitted or fails `SAFE_ID_RE`; `COURSE_NOT_FOUND` if `courses/<courseId>.json` does not exist).
+- **Anki UTF-8 TSV Format (`buildAnkiFlashcardsTsv(course, cards)`)**:
+  - **Header directives** (exact 3 lines):
+    ```text
+    #separator:tab
+    #html:false
+    #columns:Front	Back	Tags
+    ```
+  - **Data rows** (one line per card, sorted by `nextReviewAt` ascending; 0 data rows when the deck is empty):
+    ```text
+    <escapedFront>\t<escapedBack>\t<tags>
+    ```
+  - **Cell escaping (`#html:false` clean plain text)**:
+    - Collapse `\r?\n` (and standalone `\r`) into ` ; ` and `\t` into a single space, then `.trim()`, ensuring every data row splits on `\t` into exact 3 columns with zero embedded tabs or newlines.
+  - **Tags**:
+    - Space-separated safe tag tokens: `livedub <courseSlug> box-<box>`, where `<courseSlug>` is sanitized to `[A-Za-z0-9._-]+` (derived from `course.id` / `course.title`, fallback `course`) and `<box>` is the card's Leitner box `1..5` (default `1`).
+- **Atomic Persistence & Output (`exportAnkiTsv(store, courseId, date?)`)**:
+  - Atomically writes UTF-8 TSV to `${PLUGIN_DATA}/exports/<safeTitle>-flashcards-<YYYY-MM-DD>.tsv` via `store.exportPath(...)` + `store.withFileLock(...)` + `store.atomicWriteText(...)` (or `store.writeExportFile` when supplied by a store adapter).
+  - Returns:
+    ```json
+    {
+      "ok": true,
+      "action": "export_anki_tsv",
+      "courseId": "cs229-lec01",
+      "cardCount": 12,
+      "path": "/path/to/exports/CS229 Lecture 1-flashcards-2026-12-07.tsv",
+      "uri": "file:///path/to/exports/CS229%20Lecture%201-flashcards-2026-12-07.tsv",
+      "bytes": 1420,
+      "preview": "#separator:tab\n#html:false\n#columns:Front\tBack\tTags\n..."
+    }
+    ```
+  - `preview` is capped `<= 16 KiB` (`16,384` bytes UTF-8) so `manage_flashcards` remains compact within the `<= 64 KiB` (`65,536` bytes) `CallToolResult` cap.
+
+### 8.2 v1.3 Backend Acceptance Matrix (`tests/agy-backend.test.mjs`)
+
+| ID | Red Test Case (Fail Before) | Green Verification Criteria |
+|---|---|---|
+| AB-18 | `export_anki_tsv` action missing on `manage_flashcards` / `app_manage_flashcards` | Both `manage_flashcards` and `app_manage_flashcards` export Anki UTF-8 TSV (`#separator:tab`, `#html:false`, `#columns:Front\tBack\tTags`), escape tabs/newlines so every row has exact 3 columns, persist `.tsv` atomically on disk with `file://` URI, cap `preview <= 16 KiB` and `CallToolResult <= 64 KiB`, handle empty decks (`cardCount: 0`), and return `COURSE_NOT_FOUND` when missing. |

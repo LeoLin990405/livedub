@@ -196,6 +196,30 @@ struct DubChunk {
     let durationMs: Double
     let final: Bool
     let voiceId: String
+    /// 追赶播放倍率（engine plan.rate，范围 [0.5, 2.0]，默认 1.0）
+    let rate: Double
+
+    init(
+        id: String,
+        seq: Int,
+        startMs: Double,
+        sampleRate: Int,
+        samples: [Int16],
+        durationMs: Double,
+        final: Bool,
+        voiceId: String,
+        rate: Double = 1.0
+    ) {
+        self.id = id
+        self.seq = seq
+        self.startMs = startMs
+        self.sampleRate = sampleRate
+        self.samples = samples
+        self.durationMs = durationMs
+        self.final = final
+        self.voiceId = voiceId
+        self.rate = rate
+    }
 }
 
 enum EngineEvent {
@@ -258,6 +282,9 @@ enum EngineEventParser {
             )
         case "dub":
             let sampleRate = Int(number(object["sampleRate"]) ?? Double(LiveDubProtocol.dubSampleRate))
+            let rawRate = (object["rate"] is Bool)
+                ? nil
+                : (object["rate"] as? Double ?? (object["rate"] as? NSNumber)?.doubleValue ?? number(object["rate"]))
             let chunk = DubChunk(
                 id: string(object["id"]) ?? "",
                 seq: Int(number(object["seq"]) ?? 0),
@@ -266,7 +293,8 @@ enum EngineEventParser {
                 samples: S16leCodec.decode(base64: string(object["pcm"]) ?? ""),
                 durationMs: number(object["durationMs"]) ?? 0,
                 final: bool(object["final"]) ?? false,
-                voiceId: string(object["voiceId"]) ?? ""
+                voiceId: string(object["voiceId"]) ?? "",
+                rate: DubPlayer.clampRate(rawRate)
             )
             return .dub(chunk)
         case "metrics":
