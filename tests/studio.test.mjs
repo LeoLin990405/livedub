@@ -1196,12 +1196,14 @@ test('UI 纯函数（v0.3）：ASR 标签/隐私文案/桌面 App 引导/设置�
   const appSource = fs.readFileSync(new URL('../studio/app.mjs', import.meta.url), 'utf8');
   const htmlSource = fs.readFileSync(new URL('../studio/index.html', import.meta.url), 'utf8');
   const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const readmeZh = fs.readFileSync(new URL('../README.zh-CN.md', import.meta.url), 'utf8');
   const roadmap = fs.readFileSync(new URL('../docs/ROADMAP.md', import.meta.url), 'utf8');
   const providers = fs.readFileSync(new URL('../docs/PROVIDERS.md', import.meta.url), 'utf8');
   assert.match(appSource, /canStartPlayback/);
   assert.match(appSource, /asrReady/);
   assert.match(htmlSource, /讲师男声/);
-  assert.match(readme, /讲师男声/);
+  assert.match(readme, /preset voice/i);
+  assert.match(readmeZh, /预设音色/);
   assert.doesNotMatch(roadmap, /幻灯片 OCR 作为翻译上下文（v0\.5 已能抽帧\+OCR，下一步接入翻译 prompt）/);
   assert.doesNotMatch(providers, /规划/);
   assert.doesNotMatch(providers, /🚧/);

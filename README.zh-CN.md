@@ -20,8 +20,9 @@
 </div>
 
 > [!NOTE]
-> **当前状态。** v0.7.0（2026-10-30）包含 Node 引擎、Chrome MV3 扩展、本地工作台、macOS 悬浮窗、
-> 离线批处理，以及笔记与图文笔记链路。文中的延迟数字都来自本仓库的单机实测，不是服务承诺。
+> **当前状态。** v0.7.0（2026-10-30）及新增的 Antigravity（`agy`）学习插件与引擎安全加固
+> （`plugins/agy/`）包含 Node 引擎、Chrome MV3 扩展、本地工作台、macOS 悬浮窗、离线批处理、
+> 笔记与图文笔记链路，以及 MCP App 学习工作区。文中的延迟数字都来自本仓库的单机实测，不是服务承诺。
 
 ## ✨ 特性
 
@@ -34,6 +35,10 @@
   macOS 悬浮窗无法静音系统音频，因此原声会与配音同时存在。
 - **四种采集入口。** Chrome 扩展处理标签页声音，本地工作台处理文件与课程页，macOS 悬浮窗处理系统音频，
   批处理负责离线成片。
+- **Antigravity（`agy`）学习插件。** 零依赖 Node ESM Stdio MCP 服务端（14 个工具、`livedub://`
+  Markdown 资源、4 个 MCP Prompts）、隔离构建的单文件 MCP App UI（`aux_pane` + `global`），
+  以及 4 套学习 Skill（`livedub-study`、`livedub-code-along`、`livedub-recall-review`、
+  `livedub-live-companion`），同时加固了引擎 Origin/SSRF/WS 与音频缓冲边界。
 - **学习笔记。** 笔记包含视频时间戳、双语句对、截图与代码块，可导出 Markdown 与课程大纲；三端 UI 和 CLI
   都能记录。
 - **图文笔记与章节。** 关键帧采样加本地 macOS Vision OCR（可选 VLM）生成图文笔记；章节模式按字幕停顿与
@@ -134,6 +139,7 @@ open apps/macos/build/livedub.app
 | **macOS 悬浮窗** | `bash scripts/build-macos.sh` | 通过 ScreenCaptureKit 抓系统音频（显示器混音），置顶双语浮层与中文配音 |
 | **离线批处理** | `npm run batch` | 烧录双语字幕、混入配音，输出 SRT/JSONL/metrics |
 | **笔记 CLI** | `npm run note -- "..."` | 记录带时间戳的快捷笔记；引擎离线时写入 `data/notes/` |
+| **Antigravity (`agy`) 插件** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App 学习工作区（`aux_pane` + `global`）、14 个 MCP 工具、`livedub://` 资源、4 个 Prompts、4 套 Skills、可选实时伴学观察 |
 
 | 档位 | 命令 | ASR 后端 | 仓库实测 e2e |
 |---|---|---|---|
@@ -187,6 +193,34 @@ open apps/macos/build/livedub.app
 完整截图、笔记工作流、Obsidian 示例与排障表见 [`docs/usage.md`](docs/usage.md)。详细文档（docs/*）
 以中文为主；新增的 `docs/usage.md` 目前为英文。
 
+## 🧩 Antigravity (`agy`) 学习插件
+
+采用前后端物理隔离的 Antigravity 客户端伴学工作区（完整 SDD 规范见
+[`docs/specs/agy-learning-plugin.md`](docs/specs/agy-learning-plugin.md)）：
+
+- **零依赖 Stdio MCP 后端（`plugins/agy/backend/`）。** 提供 `7` 个模型+UI 工具（`open_study_pane`、
+  `import_course`、`get_lecture_context`、`manage_study_notes`、`manage_glossary`、`manage_flashcards`、
+  `get_live_status`，序列化结果严格 `<= 64 KiB`）、`7` 个仅 UI 工具（`app_get_bootstrap`、
+  `app_list_cues`、`app_save_note`、`app_delete_note`、`app_save_settings`、`app_manage_flashcards`、
+  `app_poll_live`）、`livedub://course/{courseId}/summary` 与 `/notes` 动态 Markdown 资源模板，以及
+  `4` 个结合课程上下文的 MCP Prompts（`feynman_explain`、`code_along_exercise`、`recall_quiz_3q`、
+  `chapter_synthesis`）；全部状态原子持久化在 `${PLUGIN_DATA}`（不用 `localStorage`）。
+- **隔离单文件 MCP App 前端（`plugins/agy/frontend/` → `plugins/agy/ui/study.html`）。** 基于
+  `@modelcontextprotocol/ext-apps` 与 `esbuild` 独立打包（根 `package.json` 仍保持零依赖），零
+  `connectDomains`（UI↔后端全部走 `app.callServerTool()`），勾选字幕通过
+  `app.updateModelContext()` 同时附着字幕摘录与 `resource_link` 上下文标签。
+- **4 套渐进式学习 Skill（`plugins/agy/skills/`）。** `livedub-study`（课程导入、费曼精讲、笔记与
+  Obsidian）、`livedub-code-along`（3 步工作区代码练习）、`livedub-recall-review`（Leitner
+  间隔复习 + 3 题检验）、`livedub-live-companion`（通过 `GET /api/live/events` 实时同传伴学与术语固化）。
+
+```sh
+# 直接安装预构建自包含插件到 ~/.gemini/config/plugins/livedub/（无需安装 npm 依赖）
+node scripts/install-agy-plugin.mjs --clean --check
+
+# 修改前端后一键打包 UI + 跑测试 + 干净安装与校验
+node scripts/build-agy-plugin.mjs --clean --check
+```
+
 ## 📊 实测延迟
 
 | 环节 | 质量档（默认） | 快速档 | 云端档（MiniMax `asr-1.0` 两次 run） |
@@ -208,10 +242,11 @@ Apple M2 / 16GB。质量档与快速档各一轮干净数据，云端档两轮�
 | `studio/` | 本地工作台（HTML/JS，无构建步骤）：播放器、字幕舞台、笔记工作区、回放 |
 | `extension/` | Chrome MV3 扩展：抓声、offscreen 音频、字幕浮层、popup、笔记 |
 | `apps/macos/` | Swift 菜单栏 App 与悬浮窗（ScreenCaptureKit、AVFoundation、AppKit） |
-| `scripts/` | `doctor`、`batch`、demo 生成、笔记 CLI、macOS 构建、OCR 构建 |
-| `tests/` | `node:test` 套件：单元、mock 端到端、扩展/工作台/macOS 静态契约 |
+| `plugins/agy/` | Antigravity 学习插件：零依赖 MCP 后端、隔离前端构建、4 套 Skills、`ui/study.html` |
+| `scripts/` | `doctor`、`batch`、demo 生成、笔记 CLI、macOS/OCR 构建、`build-agy-plugin`、`install-agy-plugin` |
+| `tests/` | `node:test` 套件：单元、mock 端到端、引擎加固与 `agy-*` 插件测试集 |
 | `config/` | 基础配置，以及 `livedub.fast.json`、`livedub.cloud.json` 档位覆盖 |
-| `docs/` | 契约、架构、实测、provider、笔记、设计、路线图、使用参考 |
+| `docs/` | 契约、架构、实测、provider、笔记、设计、路线图、使用参考、`specs/` |
 | `demo/` | 合成英文示例与真实管线产物（MP4、SRT、JSONL、metrics） |
 | `data/` | 生成的笔记与导出；已 gitignore |
 | `LICENSE`、`CHANGELOG.md` | MIT 许可证文本与版本记录 |
@@ -252,7 +287,9 @@ livedub 是面向教学视频的本地工具。它不提供账号体系、云存
   推理会占用 whisper 串行队列。
 - **延迟。** 上表是一台机器、一段 52.7s 素材的中位数。对整节长课没有「稳定低于 2 秒」的承诺；
   弱网时建议关闭配音，只保留字幕。
-- **笔记同步。** Obsidian 同步是单向导出。除非用户把 `data/notes/` 放进自己的同步盘，笔记只在本机。
+- **笔记同步与本地安全。** Obsidian 同步是单向导出；除非用户把 `data/notes/` 放进自己的同步盘，笔记只在本机。
+  HTTP `/api/*` 与 `/health` 校验 `Origin` 白名单（非白名单返回 `403`），网页解析拦截 IPv4/IPv6
+  SSRF 网段，`stream-cloud` 对 PCM 缓冲设滑动窗口上限，并通过只读 `GET /api/live/events` 暴露实时事件环。
 
 路线图：
 
