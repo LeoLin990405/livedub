@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeToolResult, runStdioMcpServer, ToolError } from './mcp-stdio.mjs';
 import { assertSafeId, normalizeCourseProgress, PluginStore } from './store.mjs';
+import { CAUSAL_RELATIONS } from './causal.mjs';
 import { importCourse } from './importer.mjs';
 import { exportAnkiTsv, exportMarkdown, exportObsidian } from './notes-export.mjs';
 import { pollLiveEvents, probeLiveStatus } from './engine-bridge.mjs';
@@ -154,7 +155,7 @@ const TOOLS = [
       properties: {
         courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
         tMs: { type: 'integer', minimum: 0 },
-        tab: { type: 'string', enum: ['cues', 'notes', 'cards', 'glossary', 'live'] },
+        tab: { type: 'string', enum: ['cues', 'notes', 'causal', 'cards', 'glossary', 'live'] },
       },
     },
     handler: async (args) => {
@@ -169,7 +170,7 @@ const TOOLS = [
       }
 
       const tab = args.tab ?? 'cues';
-      if (!['cues', 'notes', 'cards', 'glossary', 'live'].includes(tab)) {
+      if (!['cues', 'notes', 'causal', 'cards', 'glossary', 'live'].includes(tab)) {
         throw new ToolError('INVALID_INPUT', `非法 tab：${tab}`);
       }
       const focusMs = args.tMs !== undefined ? args.tMs : 0;
@@ -187,6 +188,7 @@ const TOOLS = [
         totalNotes: summaries.reduce((sum, c) => sum + c.noteCount, 0),
         totalGlossaryTerms: glossaryDoc.global.length + byCourseCount,
         dueCards: summaries.reduce((sum, c) => sum + c.dueCardCount, 0),
+        totalCausalLinks: summaries.reduce((sum, c) => sum + (c.causalLinkCount || 0), 0),
       };
 
       const payload = {
@@ -203,6 +205,7 @@ const TOOLS = [
           chapterCount: c.chapterCount,
           noteCount: c.noteCount,
           dueCardCount: c.dueCardCount,
+          causalLinkCount: c.causalLinkCount || 0,
           updatedAt: c.updatedAt,
         })),
         stats,
@@ -591,7 +594,7 @@ const TOOLS = [
       required: ['query'],
       properties: {
         query: { type: 'string', minLength: 1, maxLength: 200 },
-        scope: { type: 'string', enum: ['all', 'cues', 'notes', 'glossary', 'cards'], default: 'all' },
+        scope: { type: 'string', enum: ['all', 'cues', 'notes', 'glossary', 'cards', 'causal'], default: 'all' },
         courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
         limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
       },
@@ -607,7 +610,68 @@ const TOOLS = [
     },
   },
 
-  // ------------------------------------------------------------------ App-Only (8)
+  {
+    name: 'manage_causal_graph',
+    description: 'Extracts deterministic causal candidates, verifies/upserts causal edges grounded in cue quotes, lists/deletes links, converts causal edges to flashcards, or exports Mermaid Markdown.',
+    _meta: MODEL_APP_META,
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action', 'courseId'],
+      properties: {
+        action: { type: 'string', enum: ['list', 'candidates', 'upsert', 'delete', 'to_flashcard', 'export_mermaid'] },
+        courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        chapterId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        linkId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        strict: { type: 'boolean', default: false },
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 25 },
+        link: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['relation', 'cause', 'effect'],
+          properties: {
+            id: { type: 'string', pattern: SAFE_ID_PATTERN },
+            relation: { type: 'string', enum: Object.keys(CAUSAL_RELATIONS) },
+            cause: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['cueId'],
+              properties: {
+                cueId: { type: 'string', maxLength: 80 },
+                quote: { type: 'string', maxLength: 400 },
+                label: { type: 'string', maxLength: 120 },
+              },
+            },
+            effect: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['cueId'],
+              properties: {
+                cueId: { type: 'string', maxLength: 80 },
+                quote: { type: 'string', maxLength: 400 },
+                label: { type: 'string', maxLength: 120 },
+              },
+            },
+            evidence: { type: 'string', maxLength: 120 },
+            explanation: { type: 'string', maxLength: 600 },
+            source: { type: 'string', maxLength: 40 },
+          },
+        },
+        links: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 30,
+          items: { type: 'object' },
+        },
+      },
+    },
+    handler: async (args) => {
+      const res = await store.manageCausalGraph(args);
+      return makeToolResult(res);
+    },
+  },
+
+  // ------------------------------------------------------------------ App-Only (9)
   {
     name: 'app_get_bootstrap',
     description: 'Hydrates full workspace metadata, chapters, notes, glossary, flashcard summary, settings, and live status for the UI.',
@@ -661,6 +725,12 @@ const TOOLS = [
 
       const settings = store.getSettings();
       const liveProbe = await pollLiveEvents(settings.engineUrl, { sinceSeq: 0, timeoutMs: 600 });
+      const causalLinks = activeCourseId ? store.readCourseCausalLinks(activeCourseId) : [];
+      const causalSummary = {
+        total: causalLinks.length,
+        verifiedCount: causalLinks.filter((l) => l.verified !== false).length,
+        crossChapterCount: causalLinks.filter((l) => Boolean(l.crossChapter)).length,
+      };
 
       return makeToolResult({
         ok: true,
@@ -669,6 +739,7 @@ const TOOLS = [
         notes,
         glossary,
         flashcardsSummary,
+        causalSummary,
         settings,
         live: {
           engineOnline: liveProbe.online,
@@ -909,6 +980,31 @@ const TOOLS = [
         return makeToolResult(res);
       }
       throw new ToolError('INVALID_INPUT', `不支持的课程操作：${String(action)}`);
+    },
+  },
+
+  {
+    name: 'app_manage_causal',
+    description: 'Lists, scans rule candidates, upserts, deletes, converts causal links to flashcards, or exports Mermaid Markdown from the UI.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action', 'courseId'],
+      properties: {
+        action: { type: 'string', enum: ['list', 'candidates', 'upsert', 'delete', 'to_flashcard', 'export_mermaid'] },
+        courseId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        chapterId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        linkId: { type: 'string', pattern: SAFE_ID_PATTERN },
+        strict: { type: 'boolean', default: false },
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 25 },
+        link: { type: 'object' },
+        links: { type: 'array', minItems: 1, maxItems: 30, items: { type: 'object' } },
+      },
+    },
+    handler: async (args) => {
+      const res = await store.manageCausalGraph(args);
+      return makeToolResult(res);
     },
   },
 ];

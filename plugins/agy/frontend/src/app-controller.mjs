@@ -14,6 +14,10 @@ import {
   setFlashcardsInState,
   upsertCardInState,
   removeCardInState,
+  setCausalLinksInState,
+  setCausalCandidatesInState,
+  upsertCausalLinkInState,
+  removeCausalLinkInState,
   setGlossaryInState,
   mergeLiveEvents,
   pairLiveEvents,
@@ -27,6 +31,7 @@ import {
   buildModelContextItems,
   buildStudyPrompt,
   buildLiveSummaryPrompt,
+  buildCausalExtractPrompt,
 } from './prompts.mjs';
 
 const DEFAULT_TOGGLE_AUX_PANE_SCHEMA = {
@@ -138,6 +143,16 @@ export function createController({
     setState((prev) => setFlashcardsInState(prev, sc.cards || []));
   }
 
+  async function loadCausalLinks(courseId = state.activeCourseId) {
+    if (!courseId) {
+      setState((prev) => setCausalLinksInState(prev, []));
+      return [];
+    }
+    const sc = await callTool('app_manage_causal', { action: 'list', courseId });
+    setState((prev) => setCausalLinksInState(prev, sc.links || [], sc.summary || null));
+    return sc.links || [];
+  }
+
   async function bootstrap(courseId = state.activeCourseId) {
     try {
       const args = courseId ? { courseId } : {};
@@ -148,6 +163,7 @@ export function createController({
         await Promise.all([
           loadCues(0, ''),
           loadFlashcards(state.activeCourseId),
+          loadCausalLinks(state.activeCourseId),
         ]);
       }
       return sc;
@@ -213,6 +229,9 @@ export function createController({
     setState((prev) => setTabState(prev, tab));
     if (tab === 'cards' && state.activeCourseId) {
       void loadFlashcards(state.activeCourseId);
+    }
+    if (tab === 'causal' && state.activeCourseId) {
+      void loadCausalLinks(state.activeCourseId);
     }
     if (tab === 'live' && state.livePolling) {
       void pollLive();
@@ -786,7 +805,7 @@ export function createController({
   }
 
   async function searchLibrary(query, scope = state.librarySearch?.scope || 'all') {
-    const VALID_SCOPES = new Set(['all', 'cues', 'notes', 'cards', 'glossary']);
+    const VALID_SCOPES = new Set(['all', 'cues', 'notes', 'cards', 'glossary', 'causal']);
     const normalizedScope = VALID_SCOPES.has(scope) ? scope : 'all';
     const trimmed = String(query || '').trim();
     if (!trimmed) {
@@ -867,12 +886,184 @@ export function createController({
       }));
     } else if (hit.type === 'card') {
       setTab('cards');
+    } else if (hit.type === 'causal') {
+      setTab('causal');
     } else if (hit.type === 'glossary') {
       setTab('glossary');
     } else {
       setTab('cues');
     }
     return true;
+  }
+
+  async function scanCausalCandidates(chapterId = null) {
+    const courseId = state.activeCourseId;
+    if (!courseId) return [];
+    try {
+      const sc = await callTool('app_manage_causal', {
+        action: 'candidates',
+        courseId,
+        ...(chapterId ? { chapterId } : {}),
+        limit: 25,
+      });
+      const list = Array.isArray(sc.candidates) ? sc.candidates : [];
+      setState((prev) => setCausalCandidatesInState(prev, list));
+      notify({
+        title: list.length ? `发现 ${list.length} 条规则因果候选` : '未扫描到显式因果连接词',
+        detail: list.length ? '可直接点击采纳入库，或发送给 Agent 深挖跨章推导链' : '可点击「让 Agent 提炼因果链」进行语义归纳',
+        tone: list.length ? 'ok' : 'info',
+      });
+      return list;
+    } catch (err) {
+      notify({ title: '扫描因果候选失败', detail: err.message, tone: 'err' });
+      return [];
+    }
+  }
+
+  async function saveCausalLink(rawLink) {
+    const courseId = state.activeCourseId;
+    if (!courseId) return null;
+    try {
+      const sc = await callTool('app_manage_causal', {
+        action: 'upsert',
+        courseId,
+        link: rawLink,
+      });
+      const saved = sc.link || (Array.isArray(sc.links) ? sc.links[0] : null);
+      if (saved) {
+        setState((prev) => upsertCausalLinkInState(prev, saved, sc.summary || null));
+      } else {
+        await loadCausalLinks(courseId);
+      }
+      notify({ title: '已保存因果边并核验原句', tone: 'ok' });
+      return saved;
+    } catch (err) {
+      notify({ title: '保存因果边失败', detail: err.message, tone: 'err' });
+      return null;
+    }
+  }
+
+  async function acceptCausalCandidate(candidate) {
+    if (!candidate || typeof candidate !== 'object') return null;
+    const saved = await saveCausalLink({
+      relation: candidate.relation,
+      cause: {
+        cueId: candidate.cause?.cueId,
+        quote: candidate.cause?.quote,
+        label: candidate.cause?.label,
+      },
+      effect: {
+        cueId: candidate.effect?.cueId,
+        quote: candidate.effect?.quote,
+        label: candidate.effect?.label,
+      },
+      ...(candidate.evidence ? { evidence: candidate.evidence } : {}),
+      ...(candidate.explanation ? { explanation: candidate.explanation } : {}),
+      source: candidate.source || 'rule_connective',
+    });
+    if (saved) {
+      setState((prev) =>
+        setCausalCandidatesInState(
+          prev,
+          prev.causalCandidates.filter(
+            (c) =>
+              !(
+                c.relation === candidate.relation &&
+                c.cause?.cueId === candidate.cause?.cueId &&
+                c.effect?.cueId === candidate.effect?.cueId
+              ),
+          ),
+        ),
+      );
+    }
+    return saved;
+  }
+
+  async function deleteCausalLink(linkId) {
+    const courseId = state.activeCourseId;
+    if (!courseId || !linkId) return false;
+    try {
+      const sc = await callTool('app_manage_causal', {
+        action: 'delete',
+        courseId,
+        linkId,
+      });
+      setState((prev) => removeCausalLinkInState(prev, linkId, sc.summary || null));
+      notify({ title: '因果边已删除', tone: 'ok' });
+      return true;
+    } catch (err) {
+      notify({ title: '删除因果边失败', detail: err.message, tone: 'err' });
+      return false;
+    }
+  }
+
+  async function causalToFlashcard(linkId) {
+    const courseId = state.activeCourseId;
+    if (!courseId || !linkId) return null;
+    try {
+      const sc = await callTool('app_manage_causal', {
+        action: 'to_flashcard',
+        courseId,
+        linkId,
+      });
+      if (sc.card) {
+        setState((prev) => upsertCardInState(prev, sc.card));
+      }
+      notify({ title: sc.created ? '已生成深度因果闪卡' : '已更新关联因果闪卡', tone: 'ok' });
+      return sc.card || null;
+    } catch (err) {
+      notify({ title: '生成因果闪卡失败', detail: err.message, tone: 'err' });
+      return null;
+    }
+  }
+
+  async function exportCausalMermaid() {
+    const courseId = state.activeCourseId;
+    if (!courseId) {
+      notify({ title: '请先选择课程', tone: 'warn' });
+      return { ok: false };
+    }
+    try {
+      const sc = await callTool('app_manage_causal', {
+        action: 'export_mermaid',
+        courseId,
+      });
+      const exportedPath = sc.path || '';
+      const uri = sc.uri || (exportedPath ? `file://${exportedPath}` : '');
+      await openExportedFileInAuxPane(exportedPath, uri, 'Mermaid 因果图');
+      return { ok: true, ...sc };
+    } catch (err) {
+      notify({ title: '导出 Mermaid 因果图失败', detail: err.message, tone: 'err' });
+      return { ok: false };
+    }
+  }
+
+  async function sendCausalExtractPrompt() {
+    if (!state.capabilities.canMessage) {
+      notify({ title: '请在对话侧边栏打开以发送到对话', tone: 'info' });
+      return { ok: false, blocked: true };
+    }
+    if (!state.activeCourse) {
+      notify({ title: '请先选择或导入一门课程', tone: 'warn' });
+      return { ok: false };
+    }
+    const cues = pickExcerptCues();
+    const text = buildCausalExtractPrompt(state.activeCourse, cues, state.causalCandidates);
+    try {
+      const res = await app.sendMessage({
+        role: 'user',
+        content: [{ type: 'text', text }],
+      });
+      if (res?.isError) {
+        notify({ title: '发送因果提炼请求被宿主拒绝', tone: 'warn' });
+        return { ok: false };
+      }
+      notify({ title: '已发送因果提炼请求到对话', tone: 'ok' });
+      return { ok: true };
+    } catch (err) {
+      notify({ title: '发送因果提炼请求失败', detail: err.message, tone: 'err' });
+      return { ok: false };
+    }
   }
 
   return {
@@ -913,5 +1104,13 @@ export function createController({
     jumpToCueTimestamp,
     searchLibrary,
     openSearchResult,
+    loadCausalLinks,
+    scanCausalCandidates,
+    saveCausalLink,
+    acceptCausalCandidate,
+    deleteCausalLink,
+    causalToFlashcard,
+    exportCausalMermaid,
+    sendCausalExtractPrompt,
   };
 }

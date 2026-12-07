@@ -64,7 +64,7 @@ function shrinkLongStringsInArray(arr, maxLen) {
   let changed = false;
   for (const item of arr) {
     if (!item || typeof item !== 'object') continue;
-    for (const key of ['body', 'src', 'dst', 'text', 'ocr', 'summary', 'front', 'back']) {
+    for (const key of ['body', 'src', 'dst', 'text', 'ocr', 'summary', 'front', 'back', 'explanation']) {
       if (typeof item[key] === 'string' && item[key].length > maxLen) {
         item[key] = `${item[key].slice(0, maxLen)}…`;
         changed = true;
@@ -105,7 +105,14 @@ export function enforceCallToolResultCap(result, limitBytes = MODEL_CAP_BYTES) {
       }
     }
 
-    const arrayKeys = ['cues', 'notes', 'items', 'cards', 'results', 'recentEvents', 'coursesSummary', 'merged', 'global', 'courseTerms', 'glossaryHits'];
+    if (typeof sc.mermaid === 'string' && sc.mermaid.length > 512) {
+      while (serializedBytes(cloned) > limitBytes && sc.mermaid.length > 256) {
+        sc.mermaid = `${sc.mermaid.slice(0, Math.floor(sc.mermaid.length / 2))}\n%% ...(已截断)`;
+        syncTextFromSc();
+      }
+    }
+
+    const arrayKeys = ['cues', 'notes', 'items', 'cards', 'links', 'candidates', 'results', 'recentEvents', 'coursesSummary', 'merged', 'global', 'courseTerms', 'glossaryHits'];
     for (const maxStr of [300, 120]) {
       if (serializedBytes(cloned) <= limitBytes) break;
       for (const key of arrayKeys) {

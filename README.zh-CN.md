@@ -36,11 +36,11 @@
   macOS 悬浮窗无法静音系统音频，因此原声会与配音同时存在。
 - **四种采集入口。** Chrome 扩展处理标签页声音，本地工作台处理文件与课程页，macOS 悬浮窗处理系统音频，
   批处理负责离线成片。
-- **Antigravity（`agy`）学习插件。** 零依赖 Node ESM Stdio MCP 服务端（16 个工具含 Anki TSV 导出、
-  3 类 `livedub://` Markdown 资源模板、4 个 MCP Prompts）、隔离构建的单文件 MCP App UI
-  （`aux_pane` + `global`，支持 `⌘/Ctrl+Shift+F` 全局跨库搜索、Anki TSV 导出、实时双语配对视图、
+- **Antigravity（`agy`）学习插件。** 零依赖 Node ESM Stdio MCP 服务端（18 个工具含 Anki TSV 导出与带原句核验的**课程内部因果关系图谱**、
+  4 类 `livedub://` Markdown 资源模板、5 个 MCP Prompts）、隔离构建的单文件 MCP App UI
+  （`aux_pane` + `global`，支持 `⌘/Ctrl+Shift+F` 全局跨库搜索、「因果链」视图与一键转深度闪卡、Anki TSV 导出、实时双语配对视图、
   章节掌握进度与快捷键，零 npm 漏洞），以及 4 套学习 Skill（`livedub-study`、`livedub-code-along`、
-  `livedub-recall-review`、`livedub-live-companion`），同时提供模块化 `engine/notes/service.mjs`、
+  `livedub-recall-review`、`livedub-live-companion`），同时提供模块化 `engine/notes/service.mjs` 与 `engine/vision/http.mjs`、
   引擎 Origin/SSRF/WS/缓冲边界加固，以及工作台、扩展与 macOS `AVAudioUnitTimePitch` 端到端追赶倍速
   `rate` 对齐。
 - **学习笔记。** 笔记包含视频时间戳、双语句对、截图与代码块，可导出 Markdown 与课程大纲；三端 UI 和 CLI
@@ -143,7 +143,7 @@ open apps/macos/build/livedub.app
 | **macOS 悬浮窗** | `bash scripts/build-macos.sh` | 通过 ScreenCaptureKit 抓系统音频（显示器混音），置顶双语浮层与中文配音 |
 | **离线批处理** | `npm run batch` | 烧录双语字幕、混入配音，输出 SRT/JSONL/metrics |
 | **笔记 CLI** | `npm run note -- "..."` | 记录带时间戳的快捷笔记；引擎离线时写入 `data/notes/` |
-| **Antigravity (`agy`) 插件** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App 学习工作区（`aux_pane` + `global`）、16 个 MCP 工具、3 类 `livedub://` 模板、4 个 Prompts、4 套 Skills、直播转存课程 |
+| **Antigravity (`agy`) 插件** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App 学习工作区（`aux_pane` + `global`）、18 个 MCP 工具、4 类 `livedub://` 模板、5 个 Prompts、4 套 Skills、课程因果图谱+闪卡闭环、直播转存课程 |
 
 | 档位 | 命令 | ASR 后端 | 仓库实测 e2e |
 |---|---|---|---|

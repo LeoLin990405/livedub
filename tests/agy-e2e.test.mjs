@@ -298,10 +298,10 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     const client = await connectStagedClient(stagedRoot, dataDir, outsideCwd);
     t.after(() => client.close());
 
-    // 1. tools/list contract (8 model+app + 8 app-only = 16 tools)
+    // 1. tools/list contract (9 model+app + 9 app-only = 18 tools)
     const toolsRes = await client.request('tools/list');
     const tools = toolsRes.result?.tools ?? [];
-    assert.equal(tools.length, 16, `expected 16 tools, got ${tools.length}`);
+    assert.equal(tools.length, 18, `expected 18 tools, got ${tools.length}`);
 
     const modelTools = tools.filter((tool) => tool._meta?.ui?.visibility?.includes('model'));
     const appOnlyTools = tools.filter(
@@ -313,6 +313,7 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
         'get_lecture_context',
         'get_live_status',
         'import_course',
+        'manage_causal_graph',
         'manage_flashcards',
         'manage_glossary',
         'manage_study_notes',
@@ -326,6 +327,7 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
         'app_delete_note',
         'app_get_bootstrap',
         'app_list_cues',
+        'app_manage_causal',
         'app_manage_course',
         'app_manage_flashcards',
         'app_poll_live',
@@ -341,10 +343,10 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
       { type: 'global', title: 'LiveDub 课程库' },
     ]);
 
-    // 2. resources/read UI bundle + resources/templates/list (3 templates) + prompts/list (4 prompts)
+    // 2. resources/read UI bundle + resources/templates/list (4 templates) + prompts/list (5 prompts)
     const tplRes = await client.request('resources/templates/list');
     const templates = tplRes.result?.resourceTemplates ?? [];
-    assert.equal(templates.length, 3, `expected 3 resource templates, got ${templates.length}`);
+    assert.equal(templates.length, 4, `expected 4 resource templates, got ${templates.length}`);
     assert.ok(
       templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/summary' && tpl.mimeType === 'text/markdown'),
       'missing summary URI template',
@@ -357,11 +359,15 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
       templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/flashcards' && tpl.mimeType === 'text/markdown'),
       'missing flashcards URI template',
     );
+    assert.ok(
+      templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/causal' && tpl.mimeType === 'text/markdown'),
+      'missing causal URI template',
+    );
 
     const promptsListRes = await client.request('prompts/list');
     assert.deepEqual(
       (promptsListRes.result?.prompts ?? []).map((p) => p.name),
-      ['feynman_explain', 'code_along_exercise', 'recall_quiz_3q', 'chapter_synthesis'],
+      ['feynman_explain', 'code_along_exercise', 'recall_quiz_3q', 'chapter_synthesis', 'extract_causal_graph'],
     );
 
     const resRead = await client.request('resources/read', { uri: 'ui://livedub/study.html' });
@@ -649,6 +655,20 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     assert.match(pChapter.result?.messages?.[0]?.content?.text, /第 1 节/);
     assert.match(pChapter.result.messages[0].content.text, /梯度/);
 
+    // 9d. Causal graph persistence in staged Process 1
+    const causalRes = await client.callTool('manage_causal_graph', {
+      action: 'upsert',
+      courseId: srtCourseId,
+      strict: true,
+      link: {
+        relation: 'derives',
+        cause: { cueId: page1.structuredContent.items[0].id, label: '负梯度方向' },
+        effect: { cueId: page1.structuredContent.items[1].id, label: '参数更新公式' },
+        evidence: 'gradient',
+      },
+    });
+    assert.equal(causalRes.structuredContent.link.verified, true);
+
     // 10. Persist settings before restart
     const settingsRes = await client.callTool('app_save_settings', {
       patch: { theme: 'dark', langFrom: 'en', langTo: 'zh' },
@@ -699,6 +719,11 @@ test('E2E-02 & E2E-03: staged server runs outside repo and persists all state ac
     const flashcardsAfter = await client2.request('resources/read', { uri: `livedub://course/${srtCourseId}/flashcards` });
     assert.equal(flashcardsAfter.result?.contents?.[0]?.mimeType, 'text/markdown');
     assert.match(flashcardsAfter.result?.contents?.[0]?.text, /为什么梯度下降要沿负梯度方向走/);
+
+    const causalAfter = await client2.request('resources/read', { uri: `livedub://course/${srtCourseId}/causal` });
+    assert.equal(causalAfter.result?.contents?.[0]?.mimeType, 'text/markdown');
+    assert.match(causalAfter.result?.contents?.[0]?.text, /负梯度方向/);
+    assert.match(causalAfter.result?.contents?.[0]?.text, /✓ 原句已核验/);
 
     await client2.close();
   }

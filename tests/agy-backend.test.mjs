@@ -238,9 +238,9 @@ test('AB-02: MCP stdio handshake, ping, resources/list, resources/read, LIVEDUB_
 });
 
 // ---------------------------------------------------------------------------
-// AB-03: Visibility separation (8 model+app tools, 8 app-only tools)
+// AB-03: Visibility separation (9 model+app tools, 9 app-only tools)
 // ---------------------------------------------------------------------------
-test('AB-03: tools/list exposes exact 8 model+app tools and 8 app-only tools', async (t) => {
+test('AB-03: tools/list exposes exact 9 model+app tools and 9 app-only tools', async (t) => {
   const dataDir = makeTempDir('livedub-ab03-');
   const client = await startConnectedClient(dataDir);
   t.after(() => client.close());
@@ -257,6 +257,7 @@ test('AB-03: tools/list exposes exact 8 model+app tools and 8 app-only tools', a
     'manage_flashcards',
     'get_live_status',
     'search_study_library',
+    'manage_causal_graph',
   ];
   const appOnlyTools = [
     'app_get_bootstrap',
@@ -267,9 +268,10 @@ test('AB-03: tools/list exposes exact 8 model+app tools and 8 app-only tools', a
     'app_manage_flashcards',
     'app_poll_live',
     'app_manage_course',
+    'app_manage_causal',
   ];
 
-  assert.equal(result.tools.length, 16);
+  assert.equal(result.tools.length, 18);
   for (const name of modelTools) {
     const tool = byName.get(name);
     assert.ok(tool, `missing model+app tool ${name}`);
@@ -920,10 +922,11 @@ test('AB-12: resources/templates/list, dynamic resources/list, and resources/rea
   const tplRes = await client.request('resources/templates/list');
   assert.ok(Array.isArray(tplRes.result?.resourceTemplates));
   const templates = tplRes.result.resourceTemplates;
-  assert.equal(templates.length, 3);
+  assert.equal(templates.length, 4);
   assert.ok(templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/summary' && tpl.mimeType === 'text/markdown'));
   assert.ok(templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/notes' && tpl.mimeType === 'text/markdown'));
   assert.ok(templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/flashcards' && tpl.mimeType === 'text/markdown'));
+  assert.ok(templates.some((tpl) => tpl.uriTemplate === 'livedub://course/{courseId}/causal' && tpl.mimeType === 'text/markdown'));
 
   const imp = await client.callTool('import_course', {
     source: 'res-course.srt',
@@ -950,6 +953,7 @@ test('AB-12: resources/templates/list, dynamic resources/list, and resources/rea
   assert.ok(uris.includes(`livedub://course/${courseId}/summary`));
   assert.ok(uris.includes(`livedub://course/${courseId}/notes`));
   assert.ok(uris.includes(`livedub://course/${courseId}/flashcards`));
+  assert.ok(uris.includes(`livedub://course/${courseId}/causal`));
 
   const summaryRead = await client.request('resources/read', { uri: `livedub://course/${courseId}/summary` });
   assert.equal(summaryRead.result.contents.length, 1);
@@ -973,7 +977,7 @@ test('AB-12: resources/templates/list, dynamic resources/list, and resources/rea
 // ---------------------------------------------------------------------------
 // AB-13: MCP Prompts Capability (prompts/list, prompts/get, error handling)
 // ---------------------------------------------------------------------------
-test('AB-13: initialize advertises capabilities.prompts and prompts/list + prompts/get serve 4 lecture-grounded prompts', async (t) => {
+test('AB-13: initialize advertises capabilities.prompts and prompts/list + prompts/get serve 5 lecture-grounded prompts', async (t) => {
   const dataDir = makeTempDir('livedub-ab13-');
   const client = new McpStdioClient(SERVER_PATH, ['--data-dir', dataDir]);
   t.after(() => client.close());
@@ -993,6 +997,7 @@ test('AB-13: initialize advertises capabilities.prompts and prompts/list + promp
     'code_along_exercise',
     'recall_quiz_3q',
     'chapter_synthesis',
+    'extract_causal_graph',
   ]);
 
   const imp = await client.callTool('import_course', {
@@ -1548,4 +1553,252 @@ test('AB-18: export_anki_tsv via manage_flashcards and app_manage_flashcards wri
   assert.ok(bigExp.structuredContent.bytes > 16_384);
   assert.ok(Buffer.byteLength(bigExp.structuredContent.preview, 'utf8') <= 16_384);
   assert.ok(Buffer.byteLength(JSON.stringify(bigExp), 'utf8') <= 65_536);
+});
+
+// ---------------------------------------------------------------------------
+// AB-19: Causal candidate extraction (connectives + cross-chapter + OCR)
+// ---------------------------------------------------------------------------
+test('AB-19: manage_causal_graph candidates extracts explicit connectives, cross-chapter prerequisites, and OCR links', async (t) => {
+  const dataDir = makeTempDir('livedub-ab19-');
+  const client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  // Two chapters separated by >= 3s gap and >= 60s / >= 8 cues per chapter so auto-segmentation yields 2 chapters
+  const jsonlRows = [];
+  for (let i = 0; i < 8; i += 1) {
+    const t0 = 1000 + i * 8500;
+    const t1 = t0 + 4000;
+    if (i === 0) {
+      jsonlRows.push(JSON.stringify({ t0Ms: t0, t1Ms: t1, src: 'RNN processes tokens sequentially.', dst: 'RNN 逐步处理序列。' }));
+    } else if (i === 1) {
+      jsonlRows.push(JSON.stringify({ t0Ms: t0, t1Ms: t1, src: 'Therefore vanishing gradients hurt long sequences and attention solves this bottleneck.', dst: '因此梯度消失影响长序列，为了解决这个瓶颈我们引入注意力机制。' }));
+    } else {
+      jsonlRows.push(JSON.stringify({ t0Ms: t0, t1Ms: t1, src: `Recurrent context step ${i} prepares attention.`, dst: `循环上下文第 ${i} 步铺垫注意力。` }));
+    }
+  }
+  for (let i = 0; i < 8; i += 1) {
+    const t0 = 75000 + i * 8500;
+    const t1 = t0 + 4000;
+    if (i === 0) {
+      jsonlRows.push(JSON.stringify({
+        t0Ms: t0,
+        t1Ms: t1,
+        src: 'Scaled Dot-Product Attention stabilizes softmax gradients compared to additive attention.',
+        dst: '缩放点积注意力相比加法注意力能稳定 softmax 梯度。',
+        ocr: 'Slide 2: Scaled Dot-Product Attention',
+      }));
+    } else {
+      jsonlRows.push(JSON.stringify({ t0Ms: t0, t1Ms: t1, src: `Attention matrix computation detail ${i}.`, dst: `注意力矩阵计算细节 ${i}。` }));
+    }
+  }
+  const jsonl = jsonlRows.join('\n');
+
+  const imp = await client.callTool('import_course', {
+    source: 'causal-demo.jsonl',
+    title: 'Attention Mechanism Causal Course',
+    format: 'jsonl',
+    content: jsonl,
+  });
+  const courseId = imp.structuredContent.courseId;
+  assert.ok(imp.structuredContent.chapterCount >= 2);
+
+  await client.callTool('manage_glossary', {
+    action: 'upsert',
+    courseId,
+    terms: [{ src: 'Attention', dst: '注意力机制' }],
+  });
+
+  const candRes = await client.callTool('manage_causal_graph', {
+    action: 'candidates',
+    courseId,
+    limit: 25,
+  });
+  assert.notEqual(candRes.isError, true);
+  assert.equal(candRes.structuredContent.ok, true);
+  const cands = candRes.structuredContent.candidates;
+  assert.ok(cands.length >= 3, `expected >= 3 causal candidates, got ${cands.length}`);
+  assert.ok(cands.some((c) => c.relation === 'derives' || c.relation === 'motivates'));
+  assert.ok(cands.some((c) => c.relation === 'prerequisite' && c.crossChapter === true));
+  assert.ok(cands.some((c) => c.relation === 'visual_prompts_speech' && c.source === 'rule_ocr'));
+});
+
+// ---------------------------------------------------------------------------
+// AB-20: Causal evidence verification (strict mode, quote mismatch, inverted timeline, cascade delete)
+// ---------------------------------------------------------------------------
+test('AB-20: manage_causal_graph enforces cue quote grounding, inverted timeline check, and cascading delete', async (t) => {
+  const dataDir = makeTempDir('livedub-ab20-');
+  const client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  const imp = await client.callTool('import_course', {
+    source: 'verify-causal.srt',
+    title: 'Verification Course',
+    format: 'srt',
+    content: [
+      '1',
+      '00:00:02,000 --> 00:00:05,000',
+      'Large dot products push softmax into small gradient regions.',
+      '大点积会把 softmax 推入梯度极小的饱和区。',
+      '',
+      '2',
+      '00:00:06,000 --> 00:00:10,000',
+      'Dividing by sqrt(d_k) keeps variance at 1.',
+      '除以根号 d_k 使方差保持为 1。',
+    ].join('\n'),
+  });
+  const courseId = imp.structuredContent.courseId;
+  const cues = (await client.callTool('app_list_cues', { courseId, offset: 0, limit: 10 })).structuredContent.items;
+  const c1 = cues[0];
+  const c2 = cues[1];
+
+  // Valid strict upsert with real substrings
+  const validUpsert = await client.callTool('manage_causal_graph', {
+    action: 'upsert',
+    courseId,
+    strict: true,
+    link: {
+      relation: 'motivates',
+      cause: { cueId: c1.id, quote: 'push softmax into small gradient regions', label: '大点积导致 softmax 饱和' },
+      effect: { cueId: c2.id, quote: 'Dividing by sqrt(d_k) keeps variance at 1', label: '缩放因子 sqrt(d_k)' },
+      evidence: 'softmax 梯度饱和',
+      explanation: '为了防止点积过大引起 softmax 饱和，引入缩放因子。',
+    },
+  });
+  assert.notEqual(validUpsert.isError, true);
+  assert.equal(validUpsert.structuredContent.link.verified, true);
+  assert.deepEqual(validUpsert.structuredContent.link.verificationIssues, []);
+  const linkId = validUpsert.structuredContent.link.id;
+
+  // Fabricated quote with strict: true -> rejected INVALID_INPUT
+  const strictFail = await client.callTool('manage_causal_graph', {
+    action: 'upsert',
+    courseId,
+    strict: true,
+    link: {
+      relation: 'derives',
+      cause: { cueId: c1.id, quote: 'Totally fabricated quote not in cue' },
+      effect: { cueId: c2.id, quote: 'Dividing by sqrt(d_k)' },
+    },
+  });
+  assert.equal(strictFail.isError, true);
+  assert.equal(strictFail.structuredContent.error.code, 'INVALID_INPUT');
+
+  // Inverted timeline with strict: false -> persisted as unverified with inverted_timeline issue
+  const invertedRes = await client.callTool('app_manage_causal', {
+    action: 'upsert',
+    courseId,
+    strict: false,
+    link: {
+      relation: 'derives',
+      cause: { cueId: c2.id, quote: 'keeps variance at 1' },
+      effect: { cueId: c1.id, quote: 'small gradient regions' },
+    },
+  });
+  assert.notEqual(invertedRes.isError, true);
+  assert.equal(invertedRes.structuredContent.link.verified, false);
+  assert.ok(invertedRes.structuredContent.link.verificationIssues.includes('inverted_timeline'));
+
+  // open_study_pane reports causalSummary count in stats & course summary
+  const pane = await client.callTool('open_study_pane', { courseId, tab: 'causal' });
+  assert.equal(pane.structuredContent.tab, 'causal');
+  assert.equal(pane.structuredContent.stats.totalCausalLinks, 2);
+
+  // Delete single link & verify cascade on course delete
+  const delOne = await client.callTool('manage_causal_graph', {
+    action: 'delete',
+    courseId,
+    linkId,
+  });
+  assert.equal(delOne.structuredContent.deleted, true);
+  assert.equal(delOne.structuredContent.summary.total, 1);
+
+  await client.callTool('app_manage_course', { action: 'delete', courseId });
+  assert.equal(fs.existsSync(path.join(dataDir, 'causal', `${courseId}.json`)), false);
+});
+
+// ---------------------------------------------------------------------------
+// AB-21: Causal-to-flashcard loop, Mermaid export, dynamic resource, prompt, library search
+// ---------------------------------------------------------------------------
+test('AB-21: causal to_flashcard, export_mermaid, livedub://.../causal, extract_causal_graph prompt & search_study_library', async (t) => {
+  const dataDir = makeTempDir('livedub-ab21-');
+  const client = await startConnectedClient(dataDir);
+  t.after(() => client.close());
+
+  const imp = await client.callTool('import_course', {
+    source: 'loop.srt',
+    title: 'Backprop Causal Loop',
+    format: 'srt',
+    content: [
+      '1',
+      '00:00:01,000 --> 00:00:04,000',
+      'Chain rule decomposes composite derivatives layer by layer.',
+      '链式法则逐层分解复合函数的导数。',
+      '',
+      '2',
+      '00:00:05,000 --> 00:00:09,000',
+      'Reverse-mode autodiff reuses intermediate gradients efficiently.',
+      '反向传播复用中间梯度，显著降低计算量。',
+    ].join('\n'),
+  });
+  const courseId = imp.structuredContent.courseId;
+  const cues = (await client.callTool('app_list_cues', { courseId, offset: 0, limit: 10 })).structuredContent.items;
+
+  const up = await client.callTool('manage_causal_graph', {
+    action: 'upsert',
+    courseId,
+    strict: true,
+    link: {
+      relation: 'derives',
+      cause: { cueId: cues[0].id, label: '链式法则逐层分解' },
+      effect: { cueId: cues[1].id, label: '反向传播复用梯度' },
+      evidence: '链式法则',
+      explanation: '基于链式法则，可以从输出层向输入层一次缓存复用局部偏导。',
+    },
+  });
+  const linkId = up.structuredContent.link.id;
+
+  // 1. Convert causal link to Leitner flashcard
+  const fcRes = await client.callTool('manage_causal_graph', {
+    action: 'to_flashcard',
+    courseId,
+    linkId,
+  });
+  assert.notEqual(fcRes.isError, true);
+  assert.equal(fcRes.structuredContent.created, true);
+  assert.match(fcRes.structuredContent.card.front, /为什么.*链式法则逐层分解.*推导出.*反向传播复用梯度/);
+  assert.match(fcRes.structuredContent.card.back, /一次缓存复用局部偏导/);
+
+  // 2. Export Mermaid Markdown
+  const expRes = await client.callTool('manage_causal_graph', {
+    action: 'export_mermaid',
+    courseId,
+  });
+  assert.notEqual(expRes.isError, true);
+  assert.match(expRes.structuredContent.mermaid, /^flowchart LR/);
+  assert.ok(fs.existsSync(expRes.structuredContent.path));
+
+  // 3. Read livedub://course/<id>/causal resource
+  const resRead = await client.request('resources/read', { uri: `livedub://course/${courseId}/causal` });
+  assert.equal(resRead.result.contents[0].mimeType, 'text/markdown');
+  assert.match(resRead.result.contents[0].text, /```mermaid/);
+  assert.match(resRead.result.contents[0].text, /✓ 原句已核验/);
+
+  // 4. Get extract_causal_graph prompt
+  const promptRes = await client.request('prompts/get', {
+    name: 'extract_causal_graph',
+    arguments: { courseId },
+  });
+  assert.equal(promptRes.result.messages[0].role, 'user');
+  assert.match(promptRes.result.messages[0].content.text, new RegExp(cues[0].id));
+  assert.match(promptRes.result.messages[0].content.text, /manage_causal_graph/);
+
+  // 5. Search study library scope="causal"
+  const searchRes = await client.callTool('search_study_library', {
+    query: '局部偏导',
+    scope: 'causal',
+  });
+  assert.equal(searchRes.structuredContent.ok, true);
+  assert.equal(searchRes.structuredContent.totalHits, 1);
+  assert.equal(searchRes.structuredContent.results[0].type, 'causal');
+  assert.equal(searchRes.structuredContent.results[0].id, linkId);
 });

@@ -28,6 +28,7 @@ const FORBIDDEN_APP_TOOLS = [
   'app_manage_flashcards',
   'app_poll_live',
   'app_manage_course',
+  'app_manage_causal',
 ];
 
 const MODEL_VISIBLE_TOOLS = [
@@ -39,6 +40,7 @@ const MODEL_VISIBLE_TOOLS = [
   'manage_flashcards',
   'get_live_status',
   'search_study_library',
+  'manage_causal_graph',
 ];
 
 function parseFrontmatter(markdown) {
@@ -124,18 +126,21 @@ test('SK-02: skills never instruct hidden app_* tools and only reference model-v
       `skills suite must document model-visible tool ${tool}`,
     );
   }
-  assert.equal(MODEL_VISIBLE_TOOLS.length, 8);
-  assert.equal(FORBIDDEN_APP_TOOLS.length, 8);
+  assert.equal(MODEL_VISIBLE_TOOLS.length, 9);
+  assert.equal(FORBIDDEN_APP_TOOLS.length, 9);
   assert.match(allText, /livedub:\/\/course\/\{courseId\}\/summary/);
   assert.match(allText, /livedub:\/\/course\/\{courseId\}\/notes/);
   assert.match(allText, /livedub:\/\/course\/\{courseId\}\/flashcards/);
+  assert.match(allText, /livedub:\/\/course\/\{courseId\}\/causal/);
 
   const studySkill = fs.readFileSync(path.join(SKILLS_DIR, 'livedub-study', 'SKILL.md'), 'utf8');
   assert.match(studySkill, /\bmanage_flashcards\b/);
   assert.match(studySkill, /\bsearch_study_library\b/);
+  assert.match(studySkill, /\bmanage_causal_graph\b/);
   assert.match(studySkill, /livedub:\/\/course\/\{courseId\}\/summary/);
   assert.match(studySkill, /livedub:\/\/course\/\{courseId\}\/notes/);
   assert.match(studySkill, /livedub:\/\/course\/\{courseId\}\/flashcards/);
+  assert.match(studySkill, /livedub:\/\/course\/\{courseId\}\/causal/);
   assert.match(studySkill, /livedub-code-along/);
   assert.match(studySkill, /livedub-recall-review/);
   assert.match(studySkill, /livedub-live-companion/);

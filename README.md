@@ -41,14 +41,15 @@ Streaming ASR · incremental translation · cloned-voice dubbing · bilingual su
   system audio, so its original and dub play together.
 - **Four capture surfaces.** A Chrome extension for tab audio, a local studio for files and course
   pages, a macOS overlay for system audio, and a batch runner for offline output.
-- **Antigravity (`agy`) learning plugin.** A zero-dependency Node ESM Stdio MCP server (`16` tools,
-  `3` `livedub://` Markdown resource templates, `4` MCP prompts, including Anki UTF-8 TSV export),
+- **Antigravity (`agy`) learning plugin.** A zero-dependency Node ESM Stdio MCP server (`18` tools,
+  `4` `livedub://` Markdown resource templates, `5` MCP prompts, including Anki UTF-8 TSV export
+  and evidence-grounded **course internal causal graph** with Mermaid export + causal-to-flashcard loop),
   an isolated single-file MCP App UI (`aux_pane` + `global` with Global Library Search
-  `⌘/Ctrl+Shift+F`, Anki TSV export button, paired live transcript, chapter mastery progress, and
+  `⌘/Ctrl+Shift+F`, Causal Graph tab, Anki TSV export button, paired live transcript, chapter mastery progress, and
   keyboard shortcuts; zero npm vulnerabilities), and `4` study skills (`livedub-study`,
   `livedub-code-along`, `livedub-recall-review`, `livedub-live-companion`), plus modular
-  `engine/notes/service.mjs`, engine Origin/SSRF/buffer hardening, and end-to-end catch-up `rate`
-  parity across Studio, Chrome extension, and macOS `AVAudioUnitTimePitch`.
+  `engine/notes/service.mjs` & `engine/vision/http.mjs`, engine Origin/SSRF/buffer hardening, and
+  end-to-end catch-up `rate` parity across Studio, Chrome extension, and macOS `AVAudioUnitTimePitch`.
 - **Study notes.** Notes carry video timestamps, bilingual quotes, screenshots and code blocks, and
   export to Markdown with a course outline. All three UIs and a CLI can create them.
 - **Visual notes and chapters.** Keyframe sampling plus local macOS Vision OCR (optional VLM)
@@ -155,7 +156,7 @@ Offline batch: `npm run batch` runs the real pipeline over `demo/original.mp4` a
 | **macOS overlay** | `bash scripts/build-macos.sh` | System audio (display mix) through ScreenCaptureKit, floating bilingual panel, Chinese dub |
 | **Offline batch** | `npm run batch` | Burned-in bilingual subtitles, mixed dub, SRT/JSONL/metrics artifacts |
 | **Notes CLI** | `npm run note -- "..."` | Timestamped quick note; falls back to `data/notes/` when the engine is offline |
-| **Antigravity (`agy`) plugin** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App workspace (`aux_pane` + `global`), 16 MCP tools, 3 `livedub://` templates, 4 prompts, 4 skills, live-to-course capture |
+| **Antigravity (`agy`) plugin** | `node scripts/install-agy-plugin.mjs --clean --check` | MCP App workspace (`aux_pane` + `global`), 18 MCP tools, 4 `livedub://` templates, 5 prompts, 4 skills, causal graph + flashcards, live-to-course capture |
 
 | Profile | Command | ASR backend | Repo-measured e2e |
 |---|---|---|---|

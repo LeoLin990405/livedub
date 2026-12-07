@@ -10,6 +10,7 @@ import { STUDY_PRESETS, formatTimeMs } from './prompts.mjs';
 const TAB_LABELS = {
   cues: '字幕',
   notes: '笔记',
+  causal: '因果链',
   cards: '闪卡',
   glossary: '术语',
   live: '直播',
@@ -350,6 +351,7 @@ export function mountAppView(rootEl, controller) {
     const badgeFor = (tab) => {
       if (tab === 'cues') return state.activeCourse?.cueCount ?? state.cuesPage.total ?? 0;
       if (tab === 'notes') return state.notes.length;
+      if (tab === 'causal') return state.causalLinks.length || state.causalSummary?.total || 0;
       if (tab === 'cards') return dueCount;
       if (tab === 'glossary') {
         const courseTerms = state.activeCourseId ? (state.glossary.byCourse[state.activeCourseId] || []) : [];
@@ -989,6 +991,225 @@ export function mountAppView(rootEl, controller) {
         );
 
     return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, actionsRow, editor, list);
+  }
+
+  function renderCausalTab(state) {
+    if (!state.activeCourse) return renderEmptyCourseState();
+
+    const links = state.causalLinks || [];
+    const candidates = state.causalCandidates || [];
+    const filter = state.causalFilter || 'all';
+    const filtered = links.filter((item) => {
+      if (filter === 'cross') return Boolean(item.crossChapter);
+      if (filter === 'verified') return item.verified !== false;
+      return true;
+    });
+
+    const summary = state.causalSummary || { total: links.length, verifiedCount: 0, crossChapterCount: 0 };
+
+    const toolbar = h(
+      'div',
+      { className: 'toolbar-row', style: 'justify-content:space-between' },
+      h(
+        'div',
+        { className: 'toolbar-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'scan-causal-candidates-btn',
+            className: 'btn btn-soft',
+            onclick: () => void controller.scanCausalCandidates(),
+          },
+          '🔍 扫描规则候选',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'ask-agent-causal-btn',
+            className: 'btn btn-primary',
+            onclick: () => void controller.sendCausalExtractPrompt(),
+          },
+          '✨ 让 Agent 提炼因果链',
+        ),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          id: 'export-causal-mermaid-btn',
+          className: 'btn btn-soft',
+          onclick: () => void controller.exportCausalMermaid(),
+        },
+        '导出 Mermaid (.md)',
+      ),
+    );
+
+    const filterRow = h(
+      'div',
+      { className: 'toolbar-row', style: 'justify-content:space-between' },
+      h(
+        'div',
+        { className: 'toolbar-row', role: 'group', 'aria-label': '因果链筛选' },
+        [
+          { id: 'all', label: `全部 (${links.length})` },
+          { id: 'cross', label: `跨章因果 (${links.filter((l) => l.crossChapter).length})` },
+          { id: 'verified', label: `已核验原句 (${links.filter((l) => l.verified !== false).length})` },
+        ].map((f) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'chip',
+              dataset: { active: filter === f.id ? 'true' : 'false' },
+              onclick: () => controller.setState((prev) => ({ ...prev, causalFilter: f.id })),
+            },
+            f.label,
+          ),
+        ),
+      ),
+      h(
+        'span',
+        { className: 'tabular', style: 'font-size:12px;color:var(--text-2)' },
+        `已核验 ${summary.verifiedCount ?? 0} / 共 ${links.length} 条`,
+      ),
+    );
+
+    const linkCards = filtered.length > 0
+      ? h(
+          'div',
+          { className: 'causal-list' },
+          filtered.map((link) =>
+            h(
+              'article',
+              { className: 'causal-card' },
+              h(
+                'div',
+                { className: 'causal-card-head' },
+                h(
+                  'div',
+                  { className: 'toolbar-row' },
+                  h('span', { className: 'tag-pill' }, link.relationLabel || link.relation),
+                  h(
+                    'span',
+                    { className: link.verified !== false ? 'causal-badge ok' : 'causal-badge warn' },
+                    link.verified !== false ? '✓ 原句已核验' : '⚠ 待核验',
+                  ),
+                  link.crossChapter ? h('span', { className: 'causal-badge cross' }, '跨章节') : null,
+                  link.evidence ? h('span', { className: 'mono', style: 'font-size:11.5px;color:var(--text-2)' }, link.evidence) : null,
+                ),
+                h(
+                  'div',
+                  { className: 'toolbar-row' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-soft',
+                      title: '将该因果链转为 Leitner 理解问答闪卡',
+                      onclick: () => void controller.causalToFlashcard(link.id),
+                    },
+                    '🃏 转深度闪卡',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-ghost',
+                      style: 'color:var(--err)',
+                      onclick: () => void controller.deleteCausalLink(link.id),
+                    },
+                    '删除',
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'causal-chain-row' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'causal-node-btn',
+                    title: '跳转到前因字幕',
+                    onclick: () => void controller.jumpToCueTimestamp(link.cause?.tMs ?? 0),
+                  },
+                  h('span', { className: 'mono causal-role' }, `因 ${formatTimeMs(link.cause?.tMs ?? 0)}`),
+                  h('strong', { style: 'color:var(--text-strong)' }, link.cause?.label || ''),
+                  h('span', { className: 'causal-quote' }, link.cause?.quote || ''),
+                ),
+                h('div', { className: 'causal-arrow', 'aria-hidden': 'true' }, `── ${link.relationLabel || link.relation} ──▶`),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'causal-node-btn',
+                    title: '跳转到后果字幕',
+                    onclick: () => void controller.jumpToCueTimestamp(link.effect?.tMs ?? 0),
+                  },
+                  h('span', { className: 'mono causal-role' }, `果 ${formatTimeMs(link.effect?.tMs ?? 0)}`),
+                  h('strong', { style: 'color:var(--text-strong)' }, link.effect?.label || ''),
+                  h('span', { className: 'causal-quote' }, link.effect?.quote || ''),
+                ),
+              ),
+              link.explanation
+                ? h('div', { className: 'causal-explanation' }, link.explanation)
+                : null,
+            ),
+          ),
+        )
+      : h(
+          'div',
+          { className: 'empty-state' },
+          h('p', { className: 'empty-desc' }, '当前暂无符合筛选条件的课程因果链。点击「扫描规则候选」可离线提取显式因果锚点，或点击「让 Agent 提炼因果链」深度归纳并校验原句。'),
+        );
+
+    const candidateSection = candidates.length > 0
+      ? h(
+          'div',
+          { className: 'panel-card' },
+          h('strong', {}, `规则候选锚点（${candidates.length} 条 · 点击采纳并核验原句入库）`),
+          h(
+            'div',
+            { className: 'causal-list' },
+            candidates.map((cand) =>
+              h(
+                'div',
+                { className: 'causal-cand-row' },
+                h(
+                  'div',
+                  { style: 'min-width:0;flex:1' },
+                  h(
+                    'div',
+                    { className: 'toolbar-row' },
+                    h('span', { className: 'tag-pill' }, cand.relationLabel || cand.relation),
+                    cand.crossChapter ? h('span', { className: 'causal-badge cross' }, '跨章节') : null,
+                    cand.evidence ? h('span', { className: 'mono', style: 'font-size:11.5px;color:var(--text-2)' }, cand.evidence) : null,
+                  ),
+                  h(
+                    'div',
+                    { style: 'font-size:12.5px;color:var(--text-strong);margin-top:4px' },
+                    `[${formatTimeMs(cand.cause?.tMs ?? 0)}] ${cand.cause?.label}  ──▶  [${formatTimeMs(cand.effect?.tMs ?? 0)}] ${cand.effect?.label}`,
+                  ),
+                  cand.explanation ? h('div', { style: 'font-size:11.5px;color:var(--text-2);margin-top:2px' }, cand.explanation) : null,
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-primary',
+                    onclick: () => void controller.acceptCausalCandidate(cand),
+                  },
+                  '✓ 采纳入库',
+                ),
+              ),
+            ),
+          ),
+        )
+      : null;
+
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, toolbar, filterRow, linkCards, candidateSection);
   }
 
   function renderCardsTab(state) {
@@ -1773,12 +1994,14 @@ export function mountAppView(rootEl, controller) {
       { id: 'all', label: '全部' },
       { id: 'cues', label: '字幕' },
       { id: 'notes', label: '笔记' },
+      { id: 'causal', label: '因果链' },
       { id: 'cards', label: '闪卡' },
       { id: 'glossary', label: '术语' },
     ];
     const typeLabel = {
       cue: '字幕',
       note: '笔记',
+      causal: '因果链',
       card: '闪卡',
       glossary: '术语',
     };
@@ -1945,6 +2168,7 @@ export function mountAppView(rootEl, controller) {
     let tabContent;
     if (state.tab === 'cues') tabContent = renderCuesTab(state);
     else if (state.tab === 'notes') tabContent = renderNotesTab(state);
+    else if (state.tab === 'causal') tabContent = renderCausalTab(state);
     else if (state.tab === 'cards') tabContent = renderCardsTab(state);
     else if (state.tab === 'glossary') tabContent = renderGlossaryTab(state);
     else tabContent = renderLiveTab(state);

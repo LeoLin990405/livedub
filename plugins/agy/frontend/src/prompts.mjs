@@ -151,3 +151,42 @@ export function buildLiveSummaryPrompt(pairedItems = []) {
   }
   return lines.join('\n');
 }
+
+export function buildCausalExtractPrompt(course, cues = [], candidates = []) {
+  const courseId = course?.id || 'unknown';
+  const courseTitle = course?.title || courseId;
+  const cueList = Array.isArray(cues) ? cues.slice(0, 30) : [];
+  const candList = Array.isArray(candidates) ? candidates.slice(0, 12) : [];
+
+  const lines = [
+    `请帮我提取并核验课程《${courseTitle}》（courseId: ${courseId}）的内部因果关系图谱，并调用 \`manage_causal_graph({ action: "upsert", courseId: "${courseId}", links, strict: true })\` 写入工作区。`,
+    '',
+    '要求：',
+    '1. 关系类型仅限 `motivates` | `derives` | `explains` | `contrasts` | `prerequisite` | `visual_prompts_speech`；',
+    '2. 每条边的 `cause.cueId`、`effect.cueId` 必须来自课程真实字幕，`quote` 必须是该句原句/译文/OCR 的真实子串（避免编造）；',
+    '3. 若课跨章节（前章铺垫、后章推导/应用），请优先提取跨章因果链。',
+  ];
+
+  if (candList.length > 0) {
+    lines.push('', '规则扫描已发现的候选锚点：');
+    candList.forEach((c, idx) => {
+      lines.push(
+        `${idx + 1}. [${c.relationLabel || c.relation}] (${c.cause?.cueId} -> ${c.effect?.cueId}) 证据=${c.evidence || '-'}: "${c.cause?.label}" -> "${c.effect?.label}"`,
+      );
+    });
+  }
+
+  if (cueList.length > 0) {
+    lines.push('', '参考字幕窗口（含 cueId）：');
+    for (const cue of cueList) {
+      const stamp = formatTimeMs(cue.t0Ms ?? 0);
+      const src = String(cue.src || '').trim();
+      const dst = String(cue.dst || '').trim();
+      lines.push(`- ${cue.id} [${stamp}] ${src}${dst ? ` | ${dst}` : ''}`);
+    }
+  } else {
+    lines.push('', `当前未载入全部字幕，请先调用 \`manage_causal_graph({ action: "candidates", courseId: "${courseId}" })\` 与 \`get_lecture_context\` 获取原文后提炼。`);
+  }
+
+  return lines.join('\n');
+}

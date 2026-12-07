@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](ht
 
 ## [Unreleased]
 
+### Added
+
+- **课程内部因果关系图谱（Course Causal Graph）**：
+  - **零依赖因果模块**（`plugins/agy/backend/causal.mjs`）：支持 6 类课程内部因果边（`motivates`/`derives`/`explains`/`contrasts`/`prerequisite`/`visual_prompts_speech`）、纯离线三阶段规则候选扫描（显式因果连接词 + 跨章节术语前置演进 + 画面 OCR 关联），以及**原句证据硬校验**（要求 `cause.cueId`/`effect.cueId` 存在、`quote` 必须是真实字幕/OCR 子串且方向性因果时间不倒置）；
+  - **MCP 工具、资源与 Prompt**：新增 `manage_causal_graph`（Model+App，支持 `list`/`candidates`/`upsert`/`delete`/`to_flashcard`/`export_mermaid` 与 `strict` 严格校验）与 `app_manage_causal`（App-only）、第 4 类动态资源模板 `livedub://course/{courseId}/causal`、第 5 个 Prompt `extract_causal_graph`，并扩展 `search_study_library` 支持 `scope: "causal"`；
+  - **AGY UI 「因果链」视图**：新增顶栏 Tab「因果链」，支持一键离线扫描规则候选、点击「采纳入库」、点击「让 Agent 提炼因果链」、导出 Mermaid `.md`、点击前因/后果节点跳转字幕原位，以及一键 **`🃏 转深度闪卡`**（将因果机制转为 Leitner 问答卡形成复习闭环）。
+
 ## [0.8.0] - 2026-12-07
 
 ### Added

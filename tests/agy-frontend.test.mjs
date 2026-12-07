@@ -1208,3 +1208,154 @@ test('AF-06: built study.html boots cleanly in node:vm, renders #app, and sends 
     }
   }
 });
+
+test('app-controller v1.4 (causal graph): scanCausalCandidates, acceptCausalCandidate, causalToFlashcard, exportCausalMermaid, sendCausalExtractPrompt, openSearchResult causal', async () => {
+  const { createController } = await import('../plugins/agy/frontend/src/app-controller.mjs');
+  const { setCausalLinksInState, setCausalCandidatesInState } = await import('../plugins/agy/frontend/src/state.mjs');
+
+  const toolCalls = [];
+  const messages = [];
+  const paneRequests = [];
+  const sampleLink = {
+    id: 'cl-1',
+    relation: 'derives',
+    relationLabel: '推导得出',
+    cause: { cueId: 'cue-1', tMs: 1000, quote: 'Hello', label: 'A' },
+    effect: { cueId: 'cue-2', tMs: 4000, quote: 'World', label: 'B' },
+    evidence: 'therefore',
+    verified: true,
+    crossChapter: false,
+  };
+
+  const mockApp = {
+    async connect() {},
+    getHostContext() { return { theme: 'light' }; },
+    getHostCapabilities() { return { message: {}, updateModelContext: {}, serverTools: {} }; },
+    async callServerTool({ name, arguments: args }) {
+      toolCalls.push({ name, args });
+      if (name === 'app_get_bootstrap') {
+        return {
+          structuredContent: {
+            ok: true,
+            courses: [{ id: 'c1', title: 'Causal UI Test', cueCount: 2, causalLinkCount: 1 }],
+            activeCourse: { id: 'c1', title: 'Causal UI Test', cueCount: 2, chapters: [] },
+            notes: [],
+            glossary: { global: [], byCourse: {} },
+            flashcardsSummary: { total: 0, dueCount: 0, boxCounts: {} },
+            causalSummary: { total: 1, verifiedCount: 1, crossChapterCount: 0 },
+            settings: { theme: 'auto', langFrom: 'en', langTo: 'zh', engineUrl: 'http://127.0.0.1:8787', obsidian: { enabled: false } },
+            live: { engineOnline: false, activeSessions: 0, latestSeq: 0 },
+          },
+        };
+      }
+      if (name === 'app_list_cues') {
+        return {
+          structuredContent: {
+            ok: true,
+            courseId: 'c1',
+            total: 2,
+            offset: 0,
+            limit: 50,
+            items: [
+              { id: 'cue-1', t0Ms: 1000, t1Ms: 3000, src: 'Hello', dst: '你好' },
+              { id: 'cue-2', t0Ms: 4000, t1Ms: 7000, src: 'World', dst: '世界' },
+            ],
+          },
+        };
+      }
+      if (name === 'app_manage_causal') {
+        if (args.action === 'list') {
+          return { structuredContent: { ok: true, links: [sampleLink], summary: { total: 1, verifiedCount: 1, crossChapterCount: 0 } } };
+        }
+        if (args.action === 'candidates') {
+          return {
+            structuredContent: {
+              ok: true,
+              count: 1,
+              candidates: [
+                {
+                  relation: 'motivates',
+                  relationLabel: '动机引出',
+                  cause: { cueId: 'cue-1', tMs: 1000, quote: 'Hello', label: 'A' },
+                  effect: { cueId: 'cue-2', tMs: 4000, quote: 'World', label: 'B' },
+                  evidence: 'to solve',
+                },
+              ],
+            },
+          };
+        }
+        if (args.action === 'upsert') {
+          return {
+            structuredContent: {
+              ok: true,
+              link: { ...args.link, id: 'cl-2', relationLabel: '动机引出', verified: true },
+              summary: { total: 2, verifiedCount: 2, crossChapterCount: 0 },
+            },
+          };
+        }
+        if (args.action === 'to_flashcard') {
+          return {
+            structuredContent: {
+              ok: true,
+              created: true,
+              card: { id: 'card-cl-1', front: 'Why A -> B?', back: 'Evidence', box: 1, nextReviewAt: new Date().toISOString() },
+            },
+          };
+        }
+        if (args.action === 'export_mermaid') {
+          return {
+            structuredContent: {
+              ok: true,
+              path: '/tmp/c1-causal.md',
+              uri: 'file:///tmp/c1-causal.md',
+              mermaid: 'flowchart LR',
+              linkCount: 2,
+            },
+          };
+        }
+      }
+      return { structuredContent: { ok: true } };
+    },
+    async sendMessage(msg) {
+      messages.push(msg);
+      return {};
+    },
+    async request(req) {
+      paneRequests.push(req);
+      return {};
+    },
+  };
+
+  const controller = createController({ app: mockApp });
+  await controller.init();
+  assert.equal(controller.getState().causalLinks.length, 1);
+
+  const cands = await controller.scanCausalCandidates();
+  assert.equal(cands.length, 1);
+  assert.equal(controller.getState().causalCandidates.length, 1);
+
+  const accepted = await controller.acceptCausalCandidate(cands[0]);
+  assert.equal(accepted.id, 'cl-2');
+  assert.equal(controller.getState().causalLinks.length, 2);
+  assert.equal(controller.getState().causalCandidates.length, 0);
+
+  const card = await controller.causalToFlashcard('cl-1');
+  assert.equal(card.id, 'card-cl-1');
+  assert.ok(controller.getState().flashcards.some((c) => c.id === 'card-cl-1'));
+
+  const exp = await controller.exportCausalMermaid();
+  assert.equal(exp.ok, true);
+  assert.equal(paneRequests[0]?.method, 'com.google.antigravity/toggle-aux-pane');
+
+  const promptRes = await controller.sendCausalExtractPrompt();
+  assert.equal(promptRes.ok, true);
+  assert.match(messages[0].content[0].text, /manage_causal_graph/);
+
+  // Pure reducers sanity
+  let st = setCausalCandidatesInState(controller.getState(), cands);
+  st = setCausalLinksInState(st, [sampleLink]);
+  assert.equal(st.causalLinks.length, 1);
+
+  await controller.openSearchResult({ type: 'causal', courseId: 'c1', id: 'cl-1', tMs: 1000 });
+  assert.equal(controller.getState().tab, 'causal');
+});

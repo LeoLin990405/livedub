@@ -1,5 +1,6 @@
 import { RpcError, ToolError } from './mcp-stdio.mjs';
 import { summarizeFlashcards } from './flashcards.mjs';
+import { renderCausalMarkdown } from './causal.mjs';
 import { buildCourseNotesMarkdown, formatTimestamp } from './notes-export.mjs';
 import { assertSafeId } from './store.mjs';
 
@@ -39,10 +40,16 @@ export const RESOURCE_TEMPLATES = Object.freeze([
     description: 'Leitner spaced-repetition flashcard deck (box summary and front/back cards) for a course rendered as Markdown.',
     mimeType: 'text/markdown',
   },
+  {
+    uriTemplate: 'livedub://course/{courseId}/causal',
+    name: 'Course Causal Graph (Markdown)',
+    description: 'Verified internal causal graph (Mermaid flowchart + timestamped bilingual evidence) for a course.',
+    mimeType: 'text/markdown',
+  },
 ]);
 
 /**
- * Lists static UI resources plus dynamic summary/notes/flashcards resources for up to 50 recent courses.
+ * Lists static UI resources plus dynamic summary/notes/flashcards/causal resources for up to 50 recent courses.
  */
 export function listDynamicResources(store) {
   const resources = [...STATIC_RESOURCES];
@@ -68,6 +75,12 @@ export function listDynamicResources(store) {
         description: `Leitner flashcard deck for ${label}.`,
         mimeType: 'text/markdown',
       },
+      {
+        uri: `livedub://course/${course.id}/causal`,
+        name: `${label} — Causal Graph`,
+        description: `Verified course causal graph and Mermaid diagram for ${label}.`,
+        mimeType: 'text/markdown',
+      },
     );
   }
   return resources;
@@ -81,6 +94,7 @@ export function renderCourseSummaryMarkdown(store, courseId) {
   const notes = store.readCourseNotes(course.id);
   const cards = store.readCourseFlashcards(course.id);
   const cardStats = summarizeFlashcards(cards);
+  const causalLinks = store.readCourseCausalLinks(course.id);
   const glossary = store.listGlossary(course.id);
   const chapters = Array.isArray(course.chapters) ? course.chapters : [];
   const cues = Array.isArray(course.cues) ? course.cues : [];
@@ -103,6 +117,7 @@ export function renderCourseSummaryMarkdown(store, courseId) {
     `- **章节数 (Chapters)**: ${chapters.length}`,
     `- **笔记数 (Notes)**: ${notes.length}`,
     `- **闪卡 (Flashcards)**: ${cardStats.total}（待复习 ${cardStats.dueCount}）`,
+    `- **因果边 (Causal Links)**: ${causalLinks.length}`,
     `- **课程术语 (Course Glossary)**: ${glossary.courseTerms.length}（全局 ${glossary.global.length}）`,
     '',
     '## 章节时间轴',
@@ -125,6 +140,7 @@ export function renderCourseSummaryMarkdown(store, courseId) {
     '',
     `- 课程笔记：\`livedub://course/${course.id}/notes\``,
     `- 课程闪卡：\`livedub://course/${course.id}/flashcards\``,
+    `- 课程因果图：\`livedub://course/${course.id}/causal\``,
     '',
   );
 
@@ -184,7 +200,16 @@ export function renderCourseFlashcardsMarkdown(store, courseId) {
 }
 
 /**
- * Resolves and reads either ui://livedub/study.html or livedub://course/<id>/(summary|notes|flashcards).
+ * Renders a course's verified internal causal graph (Mermaid + timestamped evidence) as Markdown.
+ */
+export function renderCourseCausalMarkdown(store, courseId) {
+  const course = store.getCourse(courseId);
+  const links = store.readCourseCausalLinks(course.id);
+  return renderCausalMarkdown(course, links);
+}
+
+/**
+ * Resolves and reads either ui://livedub/study.html or livedub://course/<id>/(summary|notes|flashcards|causal).
  */
 export function readDynamicResource(store, uri, { readStudyHtml }) {
   if (uri === UI_RESOURCE_URI) {
@@ -200,7 +225,7 @@ export function readDynamicResource(store, uri, { readStudyHtml }) {
     };
   }
 
-  const match = /^livedub:\/\/course\/([^/]+)\/(summary|notes|flashcards)$/.exec(uri);
+  const match = /^livedub:\/\/course\/([^/]+)\/(summary|notes|flashcards|causal)$/.exec(uri);
   if (!match) {
     throw new RpcError(-32602, `Unknown resource URI: ${uri}`);
   }
@@ -218,7 +243,8 @@ export function readDynamicResource(store, uri, { readStudyHtml }) {
     let text;
     if (kind === 'summary') text = renderCourseSummaryMarkdown(store, courseId);
     else if (kind === 'notes') text = renderCourseNotesMarkdown(store, courseId);
-    else text = renderCourseFlashcardsMarkdown(store, courseId);
+    else if (kind === 'flashcards') text = renderCourseFlashcardsMarkdown(store, courseId);
+    else text = renderCourseCausalMarkdown(store, courseId);
     return {
       uri,
       mimeType: 'text/markdown',

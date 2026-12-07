@@ -1,5 +1,6 @@
 import { RpcError, ToolError } from './mcp-stdio.mjs';
 import { formatTimestamp } from './notes-export.mjs';
+import { extractCausalCandidates } from './causal.mjs';
 import { assertSafeId } from './store.mjs';
 
 export const PROMPT_DEFINITIONS = Object.freeze([
@@ -34,6 +35,14 @@ export const PROMPT_DEFINITIONS = Object.freeze([
     arguments: [
       { name: 'courseId', description: 'Course ID to synthesize.', required: true },
       { name: 'chapterId', description: 'Target chapter ID (optional, defaults to first chapter).', required: false },
+    ],
+  },
+  {
+    name: 'extract_causal_graph',
+    description: 'Extract and verify internal causal chains (motivations, derivations, explanations, contrasts, cross-chapter prerequisites) grounded in cue quotes.',
+    arguments: [
+      { name: 'courseId', description: 'Course ID to analyze for internal causal links.', required: true },
+      { name: 'chapterId', description: 'Optional chapter ID to focus extraction on (defaults to whole course).', required: false },
     ],
   },
 ]);
@@ -168,6 +177,57 @@ export function getPromptResult(store, name, args = {}) {
       '',
       '章节字幕内容：',
       formatCuesBlock(cues),
+    ].join('\n');
+
+    return {
+      description: meta.description,
+      messages: [{ role: 'user', content: { type: 'text', text } }],
+    };
+  }
+
+  if (name === 'extract_causal_graph') {
+    const chapters = Array.isArray(course.chapters) ? course.chapters : [];
+    const reqChapterId = typeof args?.chapterId === 'string' ? args.chapterId.trim() : '';
+    let chapter = null;
+    if (reqChapterId) {
+      chapter = chapters.find((ch) => ch.id === reqChapterId) ?? null;
+      if (!chapter) {
+        throw new RpcError(-32602, `Chapter not found in course ${course.id}: ${reqChapterId}`);
+      }
+    }
+    const cuesList = Array.isArray(course.cues) ? course.cues : [];
+    const cues = chapter
+      ? cuesList.filter((c) => c.t1Ms >= chapter.startMs && c.t0Ms <= chapter.endMs).slice(0, 45)
+      : cuesList.slice(0, 45);
+    const { merged } = store.listGlossary(course.id);
+    const candidates = extractCausalCandidates(course, {
+      chapterId: chapter?.id ?? null,
+      glossaryTerms: merged,
+      limit: 12,
+    });
+    const candLines = candidates.length > 0
+      ? candidates.map((c, idx) => `${idx + 1}. [${c.relationLabel}] (${c.cause.cueId} -> ${c.effect.cueId}) 证据=${c.evidence}: "${c.cause.label}" -> "${c.effect.label}"`)
+      : ['（规则未发现明显显式候选，请直接根据下方带 cueId 的字幕提炼核心因果链）'];
+    const cueLines = cues.map((c) => {
+      const ts = formatTimestamp(c.t0Ms ?? 0);
+      const src = String(c.src ?? '').trim();
+      const dst = String(c.dst ?? '').trim();
+      const ocr = String(c.ocr ?? '').trim();
+      return `- ${c.id} [${ts}] ${src}${dst ? ` | ${dst}` : ''}${ocr ? ` (OCR: ${ocr})` : ''}`;
+    });
+
+    const text = [
+      `请基于以下真实课程字幕（包含唯一 cueId）与规则候选锚点，提炼课程内部的结构化因果链（motivates / derives / explains / contrasts / prerequisite / visual_prompts_speech）。`,
+      '要求：每条边必须提供真实的 cause.cueId、effect.cueId 以及对应的原句片段（cause.quote / effect.quote 必须是该句原文或译文/OCR 的真实子串，绝不编造）。确认后请调用 manage_causal_graph({ action: "upsert", courseId, links, strict: true }) 落盘。',
+      '',
+      `课程：${course.title} (${course.id})`,
+      ...(chapter ? [`聚焦章节：${chapter.title || chapter.id}`] : ['范围：全课（含跨章节关联）']),
+      '',
+      '规则候选锚点：',
+      ...candLines,
+      '',
+      '带 cueId 的双语字幕：',
+      ...(cueLines.length > 0 ? cueLines : ['（暂无字幕）']),
     ].join('\n');
 
     return {

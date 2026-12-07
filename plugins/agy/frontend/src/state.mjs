@@ -2,7 +2,7 @@
  * Pure zero-DOM state store & reducers for the LiveDub MCP App UI.
  */
 
-export const TABS = ['cues', 'notes', 'cards', 'glossary', 'live'];
+export const TABS = ['cues', 'notes', 'causal', 'cards', 'glossary', 'live'];
 
 export function createInitialState() {
   return {
@@ -37,6 +37,14 @@ export function createInitialState() {
       boxCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     },
     flippedCardId: null,
+    causalLinks: [],
+    causalCandidates: [],
+    causalSummary: {
+      total: 0,
+      verifiedCount: 0,
+      crossChapterCount: 0,
+    },
+    causalFilter: 'all',
     settings: {
       theme: 'auto',
       langFrom: 'en',
@@ -119,6 +127,7 @@ export function applyBootstrap(state, data) {
         }
       : state.glossary,
     flashcardsSummary: data.flashcardsSummary ?? state.flashcardsSummary,
+    causalSummary: data.causalSummary ?? state.causalSummary,
     settings: data.settings ? { ...state.settings, ...data.settings } : state.settings,
     live: data.live ? { ...state.live, ...data.live } : state.live,
   };
@@ -163,6 +172,9 @@ export function selectCourse(state, courseId) {
     selectedCueIds: [],
     editingNoteId: null,
     flippedCardId: null,
+    causalLinks: [],
+    causalCandidates: [],
+    causalFilter: 'all',
     cuesPage: {
       total: 0,
       offset: 0,
@@ -285,6 +297,46 @@ export function removeCardInState(state, cardId, nowMs = Date.now()) {
     ...setFlashcardsInState(state, nextCards, nowMs),
     flippedCardId: state.flippedCardId === cardId ? null : state.flippedCardId,
   };
+}
+
+function summarizeCausalList(links = []) {
+  return {
+    total: links.length,
+    verifiedCount: links.filter((l) => l && l.verified !== false).length,
+    crossChapterCount: links.filter((l) => Boolean(l?.crossChapter)).length,
+  };
+}
+
+export function setCausalLinksInState(state, links = [], summary = null) {
+  const list = (Array.isArray(links) ? links : [])
+    .slice()
+    .sort((a, b) => (a.cause?.tMs ?? 0) - (b.cause?.tMs ?? 0) || (a.effect?.tMs ?? 0) - (b.effect?.tMs ?? 0));
+  return {
+    ...state,
+    causalLinks: list,
+    causalSummary: summary && typeof summary === 'object' ? summary : summarizeCausalList(list),
+  };
+}
+
+export function setCausalCandidatesInState(state, candidates = []) {
+  return {
+    ...state,
+    causalCandidates: Array.isArray(candidates) ? candidates : [],
+  };
+}
+
+export function upsertCausalLinkInState(state, link, summary = null) {
+  if (!link || !link.id) return state;
+  const exists = state.causalLinks.some((item) => item.id === link.id);
+  const next = exists
+    ? state.causalLinks.map((item) => (item.id === link.id ? link : item))
+    : [...state.causalLinks, link];
+  return setCausalLinksInState(state, next, summary);
+}
+
+export function removeCausalLinkInState(state, linkId, summary = null) {
+  const next = state.causalLinks.filter((item) => item.id !== linkId);
+  return setCausalLinksInState(state, next, summary);
 }
 
 export function getDueFlashcards(state, nowMs = Date.now()) {

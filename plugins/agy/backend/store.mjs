@@ -2,16 +2,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { ToolError } from './mcp-stdio.mjs';
 import { normalizeLoopbackEngineUrl } from './engine-bridge.mjs';
 import { makeCardId, reviewLeitnerCard, summarizeFlashcards } from './flashcards.mjs';
+import {
+  buildFlashcardFromCausalLink,
+  extractCausalCandidates,
+  renderCausalMarkdown,
+  renderCausalMermaid,
+  summarizeCausalLinks,
+  verifyAndNormalizeCausalLink,
+} from './causal.mjs';
 
 export const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 export const LANG_TAG_RE = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})?$/;
 const OBSIDIAN_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const NOTE_KINDS = new Set(['note', 'outline', 'quick', 'visual', 'quiz']);
 const THEMES = new Set(['auto', 'dark', 'light']);
-const SEARCH_SCOPES = new Set(['all', 'cues', 'notes', 'glossary', 'cards']);
+const SEARCH_SCOPES = new Set(['all', 'cues', 'notes', 'glossary', 'cards', 'causal']);
 
 export function normalizeCourseProgress(course) {
   const chapters = Array.isArray(course?.chapters) ? course.chapters : [];
@@ -289,7 +298,7 @@ export class PluginStore {
 
   ensureBaseLayout() {
     this.ensureDir(this.dataDir);
-    for (const sub of ['courses', 'notes', 'flashcards', 'exports']) {
+    for (const sub of ['courses', 'notes', 'flashcards', 'causal', 'exports']) {
       this.ensureDir(resolveWithinDir(this.dataDir, sub));
     }
   }
@@ -307,6 +316,11 @@ export class PluginStore {
   flashcardsPath(courseId) {
     assertSafeId(courseId, 'courseId');
     return resolveWithinDir(this.dataDir, 'flashcards', `${courseId}.json`);
+  }
+
+  causalPath(courseId) {
+    assertSafeId(courseId, 'courseId');
+    return resolveWithinDir(this.dataDir, 'causal', `${courseId}.json`);
   }
 
   glossaryPath() {
@@ -417,6 +431,8 @@ export class PluginStore {
       const notesDoc = this.readJson(this.notesPath(id), { notes: [] });
       const cardsDoc = this.readJson(this.flashcardsPath(id), { cards: [] });
       const cardsSummary = summarizeFlashcards(cardsDoc?.cards ?? []);
+      const causalDoc = this.readJson(this.causalPath(id), { links: [] });
+      const causalLinkCount = Array.isArray(causalDoc?.links) ? causalDoc.links.length : 0;
       const progress = normalizeCourseProgress(course);
       out.push({
         id: course.id,
@@ -433,6 +449,7 @@ export class PluginStore {
         progress,
         noteCount: Array.isArray(notesDoc?.notes) ? notesDoc.notes.length : 0,
         dueCardCount: cardsSummary.dueCount,
+        causalLinkCount,
         createdAt: course.createdAt,
         updatedAt: course.updatedAt,
       });
@@ -550,7 +567,7 @@ export class PluginStore {
 
   async deleteCourse(courseId) {
     this.getCourse(courseId);
-    const files = [this.coursePath(courseId), this.notesPath(courseId), this.flashcardsPath(courseId)];
+    const files = [this.coursePath(courseId), this.notesPath(courseId), this.flashcardsPath(courseId), this.causalPath(courseId)];
     await Promise.all(
       files.map((filePath) =>
         this.withFileLock(filePath, () => {
@@ -686,6 +703,32 @@ export class PluginStore {
               ...(Number.isInteger(card.tMs) ? { tMs: card.tMs } : {}),
               snippet: buildSearchSnippet(matchText, needle),
               matchField,
+            });
+          }
+        }
+      }
+
+      if (want('causal')) {
+        for (const link of this.readCourseCausalLinks(cId)) {
+          const fields = [
+            ['cause.label', link.cause?.label],
+            ['effect.label', link.effect?.label],
+            ['cause.quote', link.cause?.quote],
+            ['effect.quote', link.effect?.quote],
+            ['evidence', link.evidence],
+            ['explanation', link.explanation],
+          ];
+          const matched = fields.find(([, val]) => typeof val === 'string' && val.toLowerCase().includes(needle));
+          if (matched) {
+            hits.push({
+              type: 'causal',
+              courseId: cId,
+              courseTitle: cTitle,
+              id: link.id,
+              tMs: link.cause?.tMs ?? 0,
+              title: `${link.cause?.label || ''} → ${link.effect?.label || ''}`,
+              snippet: buildSearchSnippet(matched[1], needle),
+              matchField: matched[0],
             });
           }
         }
@@ -1085,6 +1128,180 @@ export class PluginStore {
       }
 
       throw new ToolError('INVALID_INPUT', `不支持的闪卡操作：${action}`);
+    });
+  }
+
+  // ------------------------------------------------------------------ Causal Graph
+
+  readCourseCausalLinks(courseId) {
+    assertSafeId(courseId, 'courseId');
+    const doc = this.readJson(this.causalPath(courseId), null);
+    return Array.isArray(doc?.links) ? doc.links : [];
+  }
+
+  async manageCausalGraph({ action, courseId, link, links, linkId, chapterId, strict = false, limit = 25 }) {
+    const course = this.getCourse(courseId);
+    const file = this.causalPath(courseId);
+
+    if (action === 'list') {
+      if (chapterId !== undefined) assertSafeId(chapterId, 'chapterId');
+      const allLinks = [...this.readCourseCausalLinks(courseId)].sort(
+        (a, b) => (a.cause?.tMs ?? 0) - (b.cause?.tMs ?? 0) || (a.effect?.tMs ?? 0) - (b.effect?.tMs ?? 0),
+      );
+      const filtered = chapterId
+        ? allLinks.filter((item) => item.cause?.chapterId === chapterId || item.effect?.chapterId === chapterId)
+        : allLinks;
+      return {
+        ok: true,
+        action: 'list',
+        courseId: course.id,
+        links: filtered,
+        summary: summarizeCausalLinks(allLinks),
+      };
+    }
+
+    if (action === 'candidates') {
+      if (chapterId !== undefined) assertSafeId(chapterId, 'chapterId');
+      const glossary = this.listGlossary(course.id);
+      const candidates = extractCausalCandidates(course, {
+        chapterId: chapterId ?? null,
+        glossaryTerms: glossary.merged,
+        limit: limit ?? 25,
+      });
+      return {
+        ok: true,
+        action: 'candidates',
+        courseId: course.id,
+        count: candidates.length,
+        candidates,
+      };
+    }
+
+    if (action === 'export_mermaid') {
+      const allLinks = [...this.readCourseCausalLinks(courseId)].sort(
+        (a, b) => (a.cause?.tMs ?? 0) - (b.cause?.tMs ?? 0),
+      );
+      const mermaid = renderCausalMermaid(course, allLinks);
+      const md = renderCausalMarkdown(course, allLinks);
+      const outFile = this.exportPath(`${course.id}-causal.md`);
+      this.atomicWriteText(outFile, md);
+      return {
+        ok: true,
+        action: 'export_mermaid',
+        courseId: course.id,
+        path: outFile,
+        uri: pathToFileURL(outFile).href,
+        linkCount: allLinks.length,
+        mermaid,
+      };
+    }
+
+    if (action === 'to_flashcard') {
+      assertSafeId(linkId, 'linkId');
+      const allLinks = this.readCourseCausalLinks(courseId);
+      const target = allLinks.find((item) => item.id === linkId);
+      if (!target) {
+        throw new ToolError('CAUSAL_LINK_NOT_FOUND', `因果边不存在：${linkId}`);
+      }
+      const cardInput = buildFlashcardFromCausalLink(target);
+      const cardRes = await this.manageFlashcards({
+        action: 'upsert',
+        courseId: course.id,
+        card: cardInput,
+      });
+      return {
+        ok: true,
+        action: 'to_flashcard',
+        courseId: course.id,
+        link: target,
+        card: cardRes.card,
+        created: cardRes.created,
+      };
+    }
+
+    return this.withFileLock(file, () => {
+      const doc = this.readJson(file, { version: 1, courseId: course.id, updatedAt: '', links: [] });
+      const stored = Array.isArray(doc?.links) ? [...doc.links] : [];
+      const nowIso = new Date().toISOString();
+
+      if (action === 'upsert') {
+        const inputs = Array.isArray(links) ? links : link ? [link] : [];
+        if (inputs.length === 0 || inputs.length > 30) {
+          throw new ToolError('INVALID_INPUT', 'upsert 需要提供 link 或 1..30 条 links 数组');
+        }
+        const savedItems = [];
+        let createdCount = 0;
+        let updatedCount = 0;
+
+        for (const raw of inputs) {
+          let matchIdx = -1;
+          if (raw?.id) {
+            matchIdx = stored.findIndex((item) => item.id === raw.id);
+          }
+          if (matchIdx < 0 && raw?.relation && raw?.cause?.cueId && raw?.effect?.cueId) {
+            matchIdx = stored.findIndex(
+              (item) =>
+                item.relation === raw.relation &&
+                item.cause?.cueId === raw.cause.cueId &&
+                item.effect?.cueId === raw.effect.cueId,
+            );
+          }
+          const existing = matchIdx >= 0 ? stored[matchIdx] : null;
+          const normalized = verifyAndNormalizeCausalLink(course, raw, { existing, strict: Boolean(strict) });
+          if (matchIdx >= 0) {
+            stored[matchIdx] = normalized;
+            updatedCount += 1;
+          } else {
+            stored.push(normalized);
+            createdCount += 1;
+          }
+          savedItems.push(normalized);
+        }
+
+        stored.sort((a, b) => (a.cause?.tMs ?? 0) - (b.cause?.tMs ?? 0) || (a.effect?.tMs ?? 0) - (b.effect?.tMs ?? 0));
+        this.atomicWriteJson(file, {
+          version: 1,
+          courseId: course.id,
+          updatedAt: nowIso,
+          links: stored,
+        });
+
+        return {
+          ok: true,
+          action: 'upsert',
+          courseId: course.id,
+          ...(savedItems.length === 1 ? { link: savedItems[0] } : {}),
+          links: savedItems,
+          createdCount,
+          updatedCount,
+          summary: summarizeCausalLinks(stored),
+        };
+      }
+
+      if (action === 'delete') {
+        assertSafeId(linkId, 'linkId');
+        const idx = stored.findIndex((item) => item.id === linkId);
+        if (idx < 0) {
+          throw new ToolError('CAUSAL_LINK_NOT_FOUND', `因果边不存在：${linkId}`);
+        }
+        stored.splice(idx, 1);
+        this.atomicWriteJson(file, {
+          version: 1,
+          courseId: course.id,
+          updatedAt: nowIso,
+          links: stored,
+        });
+        return {
+          ok: true,
+          action: 'delete',
+          courseId: course.id,
+          deleted: true,
+          linkId,
+          summary: summarizeCausalLinks(stored),
+        };
+      }
+
+      throw new ToolError('INVALID_INPUT', `不支持的因果图操作：${action}`);
     });
   }
 
