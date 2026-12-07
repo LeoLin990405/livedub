@@ -606,7 +606,11 @@ export class Session {
   }
 
   glossaryEntries() {
-    return sanitizeGlossary([...(this._glossary ?? []), ...(this._learnedGlossary ?? [])]);
+    const hasVisual = Boolean(this._visualContextForTranslate());
+    const learned = hasVisual
+      ? (this._learnedGlossary ?? [])
+      : (this._learnedGlossary ?? []).filter((entry) => entry.note !== 'visual');
+    return sanitizeGlossary([...(this._glossary ?? []), ...learned]);
   }
 
   _draftReuseEnabled() {

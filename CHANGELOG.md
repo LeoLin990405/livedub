@@ -5,37 +5,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
 ### Added
 
-- **Antigravity (`agy`) 学习插件 & 引擎架构 v1.3**：
-  - **Anki UTF-8 TSV 闪卡导出**：`manage_flashcards` 与 `app_manage_flashcards` 新增 `action: "export_anki_tsv"`（生成含 `#separator:tab`/`#html:false`/`#columns:Front\tBack\tTags` 的纯文本 `.tsv` 并写入 `${PLUGIN_DATA}/exports/`）；前端闪卡页新增「导出 Anki (TSV)」按钮（支持 `toggle-aux-pane` 打开文件与 `-32601` 降级提示）；
-  - **全局跨库搜索弹窗**：新增顶栏 `🔍 搜索` 按钮与 `⌘/Ctrl+Shift+F` 快捷键，支持按 `all`/`cues`/`notes`/`cards`/`glossary` 范围调用 `search_study_library` 检索并一键切换课程与定位；
-  - **真实打包产物 `node:vm` 启动验收（`AF-06`）**：直接抽取 `plugins/agy/ui/study.html` 内联脚本在轻量模拟 DOM 中执行，验证零异常启动、`#app` 渲染与 JSON-RPC `ui/initialize` 握手；
-  - **macOS 追赶倍速 `rate` 对齐与笔记服务模块化**：macOS 端通过 `AVAudioUnitTimePitch` 对齐 `MSG.DUB` 追赶倍速 `rate`，`engine/notes/service.mjs` 抽离并模块化笔记服务层。
-
-### Security
-
-- **依赖漏洞清零（Dependabot High Alert #1）**：`plugins/agy/frontend/package.json` 升级 `zod` 至 `^4.6.7`（修复 `GHSA-mrhx-c7xc-m3w5`），`npm audit` 验证为 `0 vulnerabilities`，并通过 `build.mjs` 裁剪未使用的 `zod/v4` 非英文 locale 字典保持单文件构建产物 `< 500 KiB`。
-
-### Added (v1.2)
-
-- **Antigravity (`agy`) 学习插件 v1.2**（`plugins/agy/`，SDD 规范见 [docs/specs/agy-learning-plugin.md](docs/specs/agy-learning-plugin.md)）：
-  - **零依赖 Stdio MCP Server v1.2**（`plugins/agy/backend/`）：16 个工具（8 个模型+UI 工具：`open_study_pane`、`import_course`、`get_lecture_context`、`manage_study_notes`、`manage_glossary`、`manage_flashcards`、`get_live_status`、`search_study_library`；8 个仅 UI 工具：`app_get_bootstrap`、`app_list_cues`、`app_save_note`、`app_delete_note`、`app_save_settings`、`app_manage_flashcards`、`app_poll_live`、`app_manage_course`），强制模型输出 `<= 64 KiB` 截断保护；
-  - **直播转课程与跨库检索**：`import_course` 支持 `format: "live"` / `source: "live"` 直接将实时引擎事件流中的 `segment` + 终稿 `translation` + 最近 `visual-context` OCR 配对切章并保存为持久化课程；新增 `search_study_library` 支持跨课程或单课检索字幕、笔记、术语与闪卡；新增 `app_manage_course` 支持课程重命名、级联删除、章节摘要编辑与章节掌握进度持久化；
-  - **动态资源与 Prompts**：`ui://livedub/study.html`（`text/html;profile=mcp-app`）、3 类 `livedub://course/{courseId}/summary`、`/notes`、`/flashcards` 动态 Markdown 资源模板，以及 `feynman_explain` / `code_along_exercise` / `recall_quiz_3q` / `chapter_synthesis` 4 个 MCP Prompts；
-  - **隔离单文件 MCP App UI**（`plugins/agy/frontend/` → `plugins/agy/ui/study.html`）：基于 `@modelcontextprotocol/ext-apps` + `esbuild` 打包，支持 `aux_pane` 窄侧栏与 `global` 双栏课程库、`resource_link` 上下文附着、3 个一键学习动作、jade/ink 融合宿主 CSS 变量，零 `localStorage` 与零外链；v1.2 新增实时双语配对卡片与一键「保存直播为课程」「问 Agent 刚才讲了什么」、章节掌握进度条与点击切换完成状态、课程内联重命名与两步确认删除、笔记时间戳点击跳回字幕，以及快捷键（闪卡页 `Space`/`Enter`/`1`/`2`/`3`，字幕页 `/` 或 `⌘/Ctrl+K`）；
-  - **4 套学习 Skill**（`plugins/agy/skills/`）：`livedub-study`、`livedub-code-along`、`livedub-recall-review`、`livedub-live-companion`（覆盖 `search_study_library`、`import_course` `format: "live"` 与 `livedub://course/{courseId}/flashcards`）；
-  - **端到端配音追赶加速（`plan.rate`）**：`engine/pipeline.mjs` 透传调度器 `plan.rate`（钳制 `[0.5, 2.0]`）到 `MSG.DUB` 并按 `durationMs / rate` 紧凑推进 `scheduledEndMs`，`studio/app.mjs` 与 `extension/offscreen.js` 将其应用到 `source.playbackRate.value`；
+- **Antigravity (`agy`) 学习插件（MCP App + 4 Skills）**（`plugins/agy/`，SDD 规范见 [docs/specs/agy-learning-plugin.md](docs/specs/agy-learning-plugin.md)）：
+  - **零依赖 Stdio MCP Server**（`plugins/agy/backend/`）：16 个工具（8 个模型+UI 工具：`open_study_pane`、`import_course` [含 `format: "live"`]、`get_lecture_context`、`manage_study_notes`、`manage_glossary`、`manage_flashcards` [含 `export_anki_tsv`]、`get_live_status`、`search_study_library`；8 个仅 UI 工具：`app_get_bootstrap`、`app_list_cues`、`app_save_note`、`app_delete_note`、`app_save_settings`、`app_manage_flashcards`、`app_poll_live`、`app_manage_course`），强制模型输出 `<= 64 KiB` 截断保护；
+  - **动态资源与 Prompts**：`ui://livedub/study.html`（`text/html;profile=mcp-app`）、`livedub://course/{courseId}/summary` / `/notes` / `/flashcards` 动态 Markdown 资源模板，以及 `feynman_explain` / `code_along_exercise` / `recall_quiz_3q` / `chapter_synthesis` 4 个 MCP Prompts；
+  - **隔离单文件 MCP App UI**（`plugins/agy/frontend/` → `plugins/agy/ui/study.html`）：基于 `@modelcontextprotocol/ext-apps` + `esbuild` 构建（338 KiB，零 `localStorage` 与零外链），支持 `aux_pane`/`global` 双模式、`resource_link` 上下文附着、Leitner 间隔重复闪卡 + Anki UTF-8 TSV 导出（支持 `toggle-aux-pane` 打开与 `-32601` 降级提示）、全局跨库检索弹窗（顶栏 `🔍 搜索` / `⌘/Ctrl+Shift+F`）、实时双语配对与一键「保存直播为课程」、章节掌握度与课程管理、笔记时间戳跳回与全屏快捷键；
+  - **4 套学习 Skill**（`plugins/agy/skills/`）：`livedub-study`、`livedub-code-along`、`livedub-recall-review`、`livedub-live-companion`；
   - **构建与自包含安装脚本**：`scripts/build-agy-plugin.mjs`、`scripts/install-agy-plugin.mjs`（支持 `--clean` / `--check` / `--dry-run`）；
-  - **只读实时观察接口**：`engine/server.mjs` 新增有界环形事件缓冲（上限 200）与 `GET /api/live/events?since=<seq>`；
-  - **TDD 测试套件**：新增 `tests/engine-hardening.test.mjs`、`tests/agy-backend.test.mjs`、`tests/agy-frontend.test.mjs`、`tests/agy-skills.test.mjs`、`tests/agy-e2e.test.mjs`。
+  - **三端追赶倍速 `plan.rate` 与只读观察接口**：`engine/pipeline.mjs` 透传调度器 `plan.rate`（钳制 `[0.5, 2.0]`）到 `MSG.DUB` 并按 `durationMs / rate` 紧凑推进 `scheduledEndMs`，Web 工作台（`studio/app.mjs`）、Chrome 扩展（`extension/offscreen.js`）与 macOS 原生端（`AVAudioUnitTimePitch`）三端对齐；`engine/server.mjs` 新增有界环形事件缓冲（上限 200）与 `GET /api/live/events?since=<seq>`；
+  - **TDD 测试套件**：新增 `tests/engine-hardening.test.mjs`、`tests/agy-backend.test.mjs`、`tests/agy-frontend.test.mjs`（含真实 `node:vm` 启动验收 `AF-06`）、`tests/agy-skills.test.mjs`、`tests/agy-e2e.test.mjs`。
+
+### Changed
+
+- **引擎服务模块化**：从 `engine/server.mjs` 抽离 `engine/notes/service.mjs` 与 `engine/vision/http.mjs`（零循环依赖），并将 GitHub Actions CI workflow 升级至原生 Node 24 actions（`actions/checkout@v6`、`actions/setup-node@v6`）。
 
 ### Security & Fixed
 
-- **HTTP Origin/CORS 白名单**：`engine/server.mjs` 移除 `/api/*` 与 `/health` 通配符 `Access-Control-Allow-Origin: *`，仅反射扩展/本机回环 Origin 并返回 `Vary: Origin`，非白名单 Origin（含 `Origin: null`）返回 `403 forbidden_origin`；
-- **IPv6 SSRF 加固**：`engine/page/parse.mjs` 拦截 `::`、`fc00::/7`、`fe80::/10` 及十六进制/点分 `::ffff:0:0/96` 映射至禁访 IPv4 的地址；
-- **有界缓冲与 WS 分片保护**：`engine/asr/stream-cloud.mjs` 增加 `maxBufferMs`（默认 30s）滑动窗口上限并释放已回放片段；`engine/ws.mjs` 将 `_parseFrame()` 纳入 `try/catch` 并限制分片累计字节数（超限返回 `1009`）；
-- **CI 与测试稳定性**：修复 `apps/macos/Sources/SelfTest.swift` 中 `checkEngineLaunch()` 的本机路径硬编码以确保 GitHub Actions `secret-scan` 通过；修复 `tests/studio.test.mjs` 跨时区日期断言及 `waitFor` 对 async predicate 的 Promise 真值竞态。
+- **依赖漏洞清零（Dependabot High Alert #1）**：`plugins/agy/frontend/package.json` 升级 `zod` 至 `^4.6.7`（修复 `GHSA-mrhx-c7xc-m3w5`），`npm audit` 为 `0 vulnerabilities`，`build.mjs` 裁剪未使用的非英文 locale 保持单文件构建产物 `< 500 KiB`；
+- **HTTP Origin/CORS 白名单与 IPv6 SSRF 加固**：`engine/server.mjs` 仅反射扩展/本机回环 Origin 并返回 `Vary: Origin`（非白名单 Origin 返回 `403 forbidden_origin`）；`engine/page/parse.mjs` 拦截 `::`、`fc00::/7`、`fe80::/10` 及 `::ffff:0:0/96` 映射至禁访 IPv4 的地址；
+- **有界缓冲、WS 分片与视觉术语 TTL**：`engine/asr/stream-cloud.mjs` 增加 `maxBufferMs`（默认 30s）滑动窗口上限；`engine/ws.mjs` 将 `_parseFrame()` 纳入 `try/catch` 并限制分片累计字节数（超限 `1009`）；`engine/pipeline.mjs` 的 `glossaryEntries()` 在 `contextTtlMs` 过期或 `seek` 后自动剔除已失效的 `visual` 术语（保留手动与开场窗口术语）；
+- **CI 与测试稳定性**：清理 `apps/macos/Sources/SelfTest.swift` 路径字面量以通过 `secret-scan`，修复 `tests/studio.test.mjs` 跨时区日期断言及 `waitFor` 异步竞态。
 
 ## [0.7.0] - 2026-10-30
 

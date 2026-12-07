@@ -17,9 +17,9 @@ jobs:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
 
@@ -39,7 +39,7 @@ jobs:
     name: secret scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Basic leak scan (keys / personal paths)
         run: |
           set -e
@@ -50,7 +50,7 @@ jobs:
     name: build macOS app (Swift)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Build & self-test (no third-party deps)
         if: ${{ hashFiles('scripts/build-macos.sh') != '' }}
         run: bash scripts/build-macos.sh --check

@@ -47,7 +47,7 @@
         if (typeof handler === 'function') return Promise.resolve(handler(message));
         return Promise.resolve({ ok: true, state: previewState, settings });
       },
-      getManifest: () => ({ version: '0.7.0' }),
+      getManifest: () => ({ version: '0.8.0' }),
       getURL: (path) => new URL(path, location.href).href,
       getContexts: async () => [],
       lastError: null,

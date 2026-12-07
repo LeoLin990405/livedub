@@ -1,7 +1,7 @@
 {
   "name": "livedub",
   "displayName": "LiveDub 学习助手",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "双语课程研习工作区：导入课程字幕/网页、时间轴双语精读、代码跟练、间隔重复闪卡复习、术语表与实时同传伴学。",
   "logo": "./assets/logo.svg",
   "mcpServers": "./mcp_config.json",

@@ -411,6 +411,7 @@ Additional real-session captures: `docs/assets/studio-real-session.png`,
 | [NOTES.md](NOTES.md#图文笔记画面理解v05) | Notes workflows, visual notes, chapters, Obsidian sync |
 | [DESIGN.md](DESIGN.md) | v0.7 design tokens, component rules, accessibility checklist |
 | [ROADMAP.md](ROADMAP.md) | Implemented versions, next-stage priorities, explicit non-goals |
+| [releases/v0.8.0.md](releases/v0.8.0.md) | v0.8 release notes |
 | [releases/v0.7.0.md](releases/v0.7.0.md) | v0.7 release notes |
 | [CHANGELOG.md](../CHANGELOG.md) | Version history |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Development setup, conventions, PR checklist |

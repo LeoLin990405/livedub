@@ -512,3 +512,46 @@ test('pipeline: next translation starts before previous TTS finishes, dub stays 
   assert.ok(lastOf1 >= 0 && firstOf2 > lastOf1, `id 1 的配音应全部早于 id 2：${ids.join(',')}`);
   await session.close('done');
 });
+
+test('pipeline: glossaryEntries expires visual terms after contextTtlMs while preserving manual and opening terms', async () => {
+  const { session, recorder } = await openCustomSession(
+    {
+      translate: { openingWindowMs: 5000 },
+      visual: { contextTtlMs: 30000 },
+    },
+    makeDeps,
+  );
+  await recorder.waitFor((e) => e.type === 'ready', { label: 'ready' });
+
+  session.onJson({
+    type: 'glossary',
+    terms: [{ src: 'Transformer', dst: '变换器', note: 'manual' }],
+  });
+  session.onJson({
+    type: 'visual-context',
+    text: 'Opening lecture on Stochastic Optimization',
+    tMs: 1000,
+    source: 'test',
+  });
+  session.onJson({
+    type: 'visual-context',
+    text: 'Later slide on Backpropagation',
+    tMs: 120000,
+    source: 'test',
+  });
+
+  const beforeExpire = session.glossaryEntries().map((entry) => entry.src).join('\n');
+  assert.match(beforeExpire, /Transformer/);
+  assert.match(beforeExpire, /stochastic optimization/i);
+  assert.match(beforeExpire, /backpropagation/i);
+
+  await sleep(5);
+  session.config.visual = { ...(session.config.visual ?? {}), contextTtlMs: 1 };
+
+  const afterExpire = session.glossaryEntries().map((entry) => entry.src).join('\n');
+  assert.match(afterExpire, /Transformer/);
+  assert.match(afterExpire, /stochastic optimization/i);
+  assert.doesNotMatch(afterExpire, /backpropagation/i);
+
+  await session.close('done');
+});

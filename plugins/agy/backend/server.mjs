@@ -914,7 +914,7 @@ const TOOLS = [
 ];
 
 runStdioMcpServer({
-  serverInfo: { name: 'livedub', version: '0.7.0' },
+  serverInfo: { name: 'livedub', version: '0.8.0' },
   tools: TOOLS,
   resources: STATIC_RESOURCES,
   listResources: () => listDynamicResources(store),

@@ -106,7 +106,7 @@ export async function probeLiveStatus(engineUrl, { lastSec = 60, timeoutMs = DEF
     ok: true,
     engineUrl: origin,
     engineOnline: true,
-    version: health.version ?? '0.7.0',
+    version: health.version ?? '0.8.0',
     activeSessions,
     providers: health.providers ?? null,
     latestSeq,

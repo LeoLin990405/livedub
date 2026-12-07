@@ -10,7 +10,7 @@ import { mountAppView } from './views.mjs';
 const toggleAuxPaneResultSchema = z.looseObject({ isError: z.boolean().optional() });
 const rootEl = document.getElementById('app');
 
-const app = new App({ name: 'LiveDub', version: '0.7.0' }, {});
+const app = new App({ name: 'LiveDub', version: '0.8.0' }, {});
 
 let view = null;
 

@@ -1,6 +1,13 @@
 # Roadmap
 
-## 已实现（v0.6）
+## 已实现（v0.8）
+
+- **v0.8**：**Antigravity（`agy`）学习插件（MCP App + 4 Skills）与引擎加固重构**——
+  16 工具零依赖 Stdio MCP Server、3 类动态 `livedub://` 资源模板、4 个 Prompts、4 套渐进披露 Skills，
+  以及 338 KiB 隔离单文件 MCP App UI（课程库、时间轴双语精读、Leitner 间隔重复闪卡、Anki TSV 导出、全库搜索 `🔍`、`import_course format:"live"` 直播转永久课程）；
+  Web 工作台 / Chrome 扩展 / macOS `AVAudioUnitTimePitch` 三端配音追赶倍速 `plan.rate` 对齐；
+  HTTP Origin/CORS 白名单、IPv6 SSRF 防护、云端流式 ASR 有界缓冲、WS 分片上限、`engine/notes/service.mjs` 与 `engine/vision/http.mjs` 模块化拆分、视觉术语 TTL 精确过期与依赖 0 漏洞清零。
+- **v0.7**：**三端统一设计语言（jade/ink）**——工作台命令面板（⌘K）与双栏笔记工作区、Chrome 扩展浮层/面板/popup 重设计、macOS `NSVisualEffectView` 悬浮窗与即时生效设置窗口、可访问性提升。
 
 - 本地实时同传引擎：VAD 切分、滚动 partial、子句级 TTS、调度/压音、失败隔离；
 - Chrome MV3 扩展：tabCapture 抓声、Shadow DOM 双语字幕浮层、中文配音、原声 ducking；
@@ -39,8 +46,8 @@
    - 课程术语表的导入体验（开场窗口自动学习已经会写入会话术语表）；
    - 公式/代码段落识别：不翻译、保留原样并标注；平台原生字幕重叠避让策略。
 5. **发布与同步**
-   - Obsidian/Notion 双向同步（当前为单向导出）、多设备笔记同步；
-   - 章节笔记的自动复习计划（间隔重复）。
+   - Obsidian/Notion 双向同步（当前为单向 Markdown/assets + Anki TSV 导出）、多设备笔记同步；
+   - 基于章节掌握度与闪卡遗忘曲线的跨端提醒联动（单机 Leitner 闪卡已在 Antigravity 学习插件落地）。
 
 6. **工程**
    - 真机回归基线（RTF / e2e 分位数 CI 阈值，macOS runner 上跑夜间 integration）；

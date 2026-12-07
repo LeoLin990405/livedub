@@ -196,7 +196,7 @@ test('AB-02: MCP stdio handshake, ping, resources/list, resources/read, LIVEDUB_
   assert.ok(init.result.capabilities.tools);
   assert.ok(init.result.capabilities.resources);
   assert.equal(init.result.serverInfo.name, 'livedub');
-  assert.equal(init.result.serverInfo.version, '0.7.0');
+  assert.equal(init.result.serverInfo.version, '0.8.0');
 
   client.notify('notifications/initialized');
   const ping = await client.request('ping');
@@ -753,7 +753,7 @@ test('AB-10: get_live_status and app_poll_live handle offline engine gracefully 
     const parsed = new URL(req.url, 'http://127.0.0.1');
     if (parsed.pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, version: '0.7.0', providers: { asr: 'whisper-local', translate: 'deepseek', tts: 'minimax' } }));
+      res.end(JSON.stringify({ ok: true, version: '0.8.0', providers: { asr: 'whisper-local', translate: 'deepseek', tts: 'minimax' } }));
       return;
     }
     if (parsed.pathname === '/api/live/events') {
@@ -1080,7 +1080,7 @@ test('AB-14: import_course format="live" captures paired segments + translations
     const parsed = new URL(req.url, 'http://127.0.0.1');
     if (parsed.pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, version: '0.7.0' }));
+      res.end(JSON.stringify({ ok: true, version: '0.8.0' }));
       return;
     }
     if (parsed.pathname === '/api/live/events') {
@@ -1145,7 +1145,7 @@ test('AB-14: import_course format="live" captures paired segments + translations
     {
       fetch: async (url) => {
         if (String(url).endsWith('/health')) {
-          return { ok: true, json: async () => ({ ok: true, version: '0.7.0' }) };
+          return { ok: true, json: async () => ({ ok: true, version: '0.8.0' }) };
         }
         return {
           ok: true,

@@ -5633,7 +5633,7 @@ async function bootstrap() {
     renderAsrEngine,
     renderDesktopApp,
     selectAsrEngine,
-    version: '0.7.0',
+    version: '0.8.0',
     notes: {
       state: state.notes,
       open: (options) => openNotesDrawer(options ?? {}),

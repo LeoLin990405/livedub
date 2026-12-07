@@ -20,10 +20,10 @@ Streaming ASR · incremental translation · cloned-voice dubbing · bilingual su
 </div>
 
 > [!NOTE]
-> **Current state.** v0.7.0 (2026-10-30) plus the Antigravity (`agy`) learning plugin and engine
-> hardening (`plugins/agy/`) contain the Node engine, Chrome MV3 extension, local studio, macOS
-> overlay, offline batch pipeline, notes/visual-note stack, and the MCP App study workspace. Latency
-> figures here are single-machine measurements from this repository, not service guarantees.
+> **Current state.** v0.8.0 (2026-12-07) ships the Node engine (with modularized notes & vision HTTP
+> services), Chrome MV3 extension, local studio, macOS overlay, offline batch pipeline,
+> notes/visual-note stack, and the Antigravity (`agy`) MCP App learning plugin (`plugins/agy/`).
+> Latency figures here are single-machine measurements from this repository, not service guarantees.
 
 ## ✨ Features
 
