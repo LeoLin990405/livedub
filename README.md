@@ -206,5 +206,5 @@ secret/path leak scans, contract-doc checks, and `bash scripts/build-macos.sh --
 
 ## 📄 License & Attribution
 
-[MIT License](LICENSE) © 2026 livedub contributors. Compatible provider keys can be read read-only from
+[MITNC-1.0 (`LicenseRef-MITNC-1.0`)](LICENSE) © 2026 livedub contributors. Compatible provider keys can be read read-only from
 `~/.sayless/config.json`; `sayless` is an independent project and not affiliated with livedub.

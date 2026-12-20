@@ -7,7 +7,7 @@
 [简体中文](README.md) | English
 
 [![CI](https://github.com/LeoLin990405/livedub/actions/workflows/ci.yml/badge.svg)](https://github.com/LeoLin990405/livedub/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A522-brightgreen.svg)](package.json)
 [![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-blue.svg)](package.json)
 

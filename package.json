@@ -32,7 +32,7 @@
     "build:ocr": "bash scripts/build-ocr.sh --check",
     "note:vision": "node scripts/note.mjs --screenshot"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "keywords": [
     "antigravity",
     "mcp",
